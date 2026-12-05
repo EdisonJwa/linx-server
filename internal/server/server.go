@@ -112,13 +112,16 @@ func torrentName(requestPath string) (string, bool) {
 
 func torrentRoute(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet && r.Method != http.MethodHead {
-			next.ServeHTTP(w, r)
-			return
-		}
 		name, ok := torrentName(r.URL.Path)
 		if !ok {
 			next.ServeHTTP(w, r)
+			return
+		}
+		// The path names a torrent route, so a method it does not answer is a
+		// refusal on a known address (405), not a missing page (404).
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			w.Header().Set("Allow", "GET, HEAD")
+			methodNotAllowedHandler(w, r)
 			return
 		}
 		if !validName(name) {

@@ -335,6 +335,12 @@ func TestTorrentRoute(t *testing.T) {
 		t.Fatal("torrent route returned an empty body")
 	}
 
+	// The path names a route, so a method it does not answer is refused with
+	// 405 rather than reported as a missing page.
+	if w := routeRequest(h, "POST", "/torrentme.txt/torrent", nil, nil); w.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("POST /torrentme.txt/torrent = %d, want 405", w.Code)
+	}
+
 	// The direct-file route won this path before the torrent route in the old
 	// router and must keep winning: /selif/torrent serves the file "torrent".
 	if _, err := storageBackend.Put("torrent", strings.NewReader("direct torrent name"), expiry.NeverExpire, "delete", ""); err != nil {

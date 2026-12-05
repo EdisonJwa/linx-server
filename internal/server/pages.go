@@ -67,6 +67,19 @@ func notFoundHandler(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+func methodNotAllowedHandler(w http.ResponseWriter, r *http.Request) {
+	page := &web.ErrorPage{
+		Kind:    "error",
+		Status:  http.StatusMethodNotAllowed,
+		Title:   "405 Method Not Allowed",
+		Message: "This address does not answer that request method.",
+	}
+	view := &shellView{Title: pageTitle(r, page.Title)}
+	if err := renderPage(w, r, http.StatusMethodNotAllowed, page, view); err != nil {
+		oopsHandler(w, r, RespHTML, "")
+	}
+}
+
 func oopsHandler(w http.ResponseWriter, r *http.Request, rt RespType, msg string) {
 	if msg == "" {
 		msg = "Something went wrong on the server."
