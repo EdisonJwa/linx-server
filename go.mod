@@ -9,14 +9,15 @@ require (
 	github.com/aws/aws-sdk-go-v2/config v1.33.26
 	github.com/aws/aws-sdk-go-v2/feature/s3/manager v1.23.34
 	github.com/aws/aws-sdk-go-v2/service/s3 v1.117.1
-	github.com/aws/smithy-go v1.28.11
+	github.com/aws/smithy-go v1.28.13
 	github.com/dustin/go-humanize v1.1.0
 	github.com/gabriel-vasile/mimetype v1.4.16
 	github.com/microcosm-cc/bluemonday v1.0.27
 	github.com/minio/sha256-simd v1.0.1
 	github.com/yuin/goldmark v1.8.7
 	github.com/zeebo/bencode v1.0.0
-	golang.org/x/crypto v0.59.0
+	golang.org/x/crypto v0.60.0
+	golang.org/x/term v0.48.0
 )
 
 require (
