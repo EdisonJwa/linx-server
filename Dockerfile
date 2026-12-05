@@ -51,7 +51,11 @@ ENV SSL_CERT_FILE /etc/ssl/cert.pem
 # uid that can traverse /data, so apply the mode explicitly and give both
 # directories to the uid the image runs as (65534, "nobody"). /data itself
 # stays root-owned 0755 so that uid can still traverse into them.
-RUN mkdir -p /data/files /data/meta \
+# The certificate bundle. SSL_CERT_FILE below replaces Go's default search
+# list, so a missing file is not a fallback to the system store: TLS to S3
+# and remote uploads would fail closed.
+RUN apk add --no-cache ca-certificates \
+ && mkdir -p /data/files /data/meta \
  && chown 65534:65534 /data/files /data/meta \
  && chmod 0700 /data/files /data/meta
 

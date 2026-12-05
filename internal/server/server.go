@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/signal"
 	"regexp"
+	"runtime"
 	"strings"
 	"syscall"
 	"time"
@@ -155,6 +156,12 @@ func setup() http.Handler {
 	err = os.MkdirAll(Config.MetaDir, 0700)
 	if err != nil {
 		log.Fatal("Could not create metadata directory:", err)
+	}
+	// MkdirAll does not tighten a directory that already exists. Metadata holds
+	// delete and access keys in plaintext, so an existing directory is narrowed
+	// too. A filesystem that cannot represent the mode (Windows) ignores it.
+	if err = os.Chmod(Config.MetaDir, 0700); err != nil && runtime.GOOS != "windows" {
+		log.Fatal("Could not restrict metadata directory permissions:", err)
 	}
 
 	if Config.SiteURL != "" {
@@ -366,6 +373,13 @@ func Main(dist fs.FS, identity string) {
 		}
 		if err != nil {
 			log.Fatal("Could not bind: ", err)
+		}
+		if len(Config.Bind) > 0 && Config.Bind[0] == '/' {
+			// ListenUnix creates the socket at the process umask, often
+			// world-accessible. Only the web server's group should connect.
+			if err = os.Chmod(Config.Bind, 0660); err != nil {
+				log.Fatal("Could not set fastcgi socket permissions: ", err)
+			}
 		}
 
 		log.Printf("Serving over fastcgi, bound on %s", Config.Bind)
