@@ -1,7 +1,7 @@
 import * as React from "react"
 import { cn } from "cn"
 import { Switch as SwitchPrimitive } from "radix-ui"
-import { describedBy, useFieldIds } from "@/components/ui/field"
+import { describedBy, useFieldIds } from "@/components/ui/field-context"
 
 // shadcn/ui's Switch on the kit's tokens (styles/components.css .switch): a checkbox's shape for on
 // and off, 36 x 20, the action colour when on. It is a real button with role="switch", so inside a

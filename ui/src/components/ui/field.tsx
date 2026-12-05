@@ -1,22 +1,6 @@
 import * as React from "react"
 import { cn } from "cn"
-
-// What a Field gives its control: the ids of its label, its hint and its error. A native input is
-// named by its <label for>; a control that is not a native input (a switch is a button) names itself
-// with the label's id, and a control points at its hint and error with aria-describedby.
-export type FieldIds = { labelId?: string; hintId?: string; errorId?: string }
-
-const FieldContext = React.createContext<FieldIds>({})
-
-export function useFieldIds() {
-  return React.useContext(FieldContext)
-}
-
-// describedBy joins the ids that describe a control, the ones it was given last
-export function describedBy(ids: FieldIds, given?: string) {
-  const list = [ids.hintId, ids.errorId, given].filter(Boolean)
-  return list.length ? list.join(" ") : undefined
-}
+import { FieldContext, type FieldIds } from "@/components/ui/field-context"
 
 // shadcn/ui's shape on the kit's .field (assets/system.css): a label above its control, the hint
 // under the control, and the reason in words when it fails.
