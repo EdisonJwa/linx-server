@@ -130,7 +130,7 @@ func RegisterFlags(fs *flag.FlagSet, cfg *Config) *Flags {
 		"default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'self';",
 		"value of default Content-Security-Policy header")
 	fs.StringVar(&cfg.FileContentSecurityPolicy, "filecontentsecuritypolicy",
-		"default-src 'none'; img-src 'self'; object-src 'self'; media-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'self';",
+		"default-src 'none'; base-uri 'none'; form-action 'none'; img-src 'self'; object-src 'self'; media-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'self';",
 		"value of Content-Security-Policy header for file access")
 	fs.StringVar(&cfg.ReferrerPolicy, "referrerpolicy",
 		"same-origin",

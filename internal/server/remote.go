@@ -80,7 +80,13 @@ func uploadRemote(w http.ResponseWriter, r *http.Request) {
 	upReq.filename = path.Base(grabURL.Path)
 	upReq.src = http.MaxBytesReader(w, resp.Body, Config.MaxSize)
 	upReq.deleteKey = r.FormValue("deletekey")
-	upReq.accessKey = r.FormValue(accessKeyParamName)
+	// The password is a header or a form body, never the query string: that
+	// line is what a proxy logs. Linx-Remote-Key is already refused from the
+	// URL for the same reason.
+	upReq.accessKey = r.Header.Get(accessKeyHeaderName)
+	if upReq.accessKey == "" {
+		upReq.accessKey = r.PostFormValue(accessKeyParamName)
+	}
 	upReq.randomBarename = r.FormValue("randomize") == "yes"
 	upReq.expiry = parseExpiry(r.FormValue("expiry"))
 
@@ -88,18 +94,16 @@ func uploadRemote(w http.ResponseWriter, r *http.Request) {
 
 	if strings.EqualFold("application/json", r.Header.Get("Accept")) {
 		if err != nil {
-			oopsHandler(w, r, RespJSON, "Could not upload file: "+err.Error())
+			oopsHandler(w, r, RespJSON, safeClientMessage("Could not upload file", err))
 			return
 		}
 
-		js := generateJSONresponse(upload, r)
-		w.Header().Set("Content-Type", "application/json; charset=UTF-8")
-		w.Write(js)
+		writeUploadJSON(w, r, upload)
 		return
 	}
 
 	if err != nil {
-		oopsHandler(w, r, RespHTML, "Could not upload file: "+err.Error())
+		oopsHandler(w, r, RespHTML, safeClientMessage("Could not upload file", err))
 		return
 	}
 

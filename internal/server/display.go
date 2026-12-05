@@ -32,6 +32,9 @@ var errTooLargeToDisplay = errors.New("file is too large to display")
 // page that hides the failure.
 func readDisplayContents(fileName string) (contents []byte, err error) {
 	metadata, reader, err := storageBackend.Get(fileName)
+	if reader != nil {
+		defer reader.Close()
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -39,7 +42,6 @@ func readDisplayContents(fileName string) (contents []byte, err error) {
 	if reader == nil {
 		return nil, errors.New("storage returned no reader")
 	}
-	defer reader.Close()
 
 	if metadata.Size >= maxDisplayFileSizeBytes {
 		return nil, errTooLargeToDisplay

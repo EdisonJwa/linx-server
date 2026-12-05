@@ -90,6 +90,20 @@ func TestRealIP(t *testing.T) {
 			remoteAddr: "192.0.2.10:1234",
 			want:       "192.0.2.10:1234",
 		},
+		{
+			name:       "invalid X-Real-IP falls through",
+			realIP:     "not an address\ninjected",
+			forwarded:  "198.51.100.4",
+			remoteAddr: "192.0.2.10:1234",
+			want:       "198.51.100.4",
+		},
+		{
+			name:       "invalid forwarding is ignored",
+			realIP:     "203.0.113.9\nforged",
+			forwarded:  "also bad",
+			remoteAddr: "192.0.2.10:1234",
+			want:       "192.0.2.10:1234",
+		},
 	}
 
 	for _, tc := range cases {

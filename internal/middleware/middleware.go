@@ -3,6 +3,7 @@ package middleware
 import (
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"path"
 	"runtime/debug"
@@ -82,18 +83,37 @@ func Recoverer(h http.Handler) http.Handler {
 // front proxy: X-Real-IP wins, otherwise the last address in X-Forwarded-For.
 func RealIP(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if ip := strings.TrimSpace(r.Header.Get("X-Real-IP")); ip != "" {
+		if ip := clientIP(r); ip != "" {
 			r.RemoteAddr = ip
-		} else if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
-			if i := strings.LastIndexByte(xff, ','); i >= 0 {
-				xff = xff[i+1:]
-			}
-			if ip := strings.TrimSpace(xff); ip != "" {
-				r.RemoteAddr = ip
-			}
 		}
 		h.ServeHTTP(w, r)
 	})
+}
+
+// clientIP is the address a trusted proxy claims for the client. X-Real-IP
+// wins when it is an address; otherwise the last X-Forwarded-For hop does.
+// A value that is not an address is ignored, so a newline cannot forge a
+// log line and a stray header cannot replace the connection's address.
+func clientIP(r *http.Request) string {
+	if ip := validIP(r.Header.Get("X-Real-IP")); ip != "" {
+		return ip
+	}
+	xff := r.Header.Get("X-Forwarded-For")
+	if xff == "" {
+		return ""
+	}
+	if i := strings.LastIndexByte(xff, ','); i >= 0 {
+		xff = xff[i+1:]
+	}
+	return validIP(xff)
+}
+
+func validIP(value string) string {
+	value = strings.TrimSpace(value)
+	if net.ParseIP(value) == nil {
+		return ""
+	}
+	return value
 }
 
 // probeMethods are the methods SiteNotFound tries a path with to tell an

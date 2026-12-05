@@ -75,8 +75,7 @@ func TestCheckAccessKeySources(t *testing.T) {
 		{"header mismatch", newAccessKeyRequest(http.MethodGet, "/file", nil, "", "wrong"), accessKeySourceHeader, true},
 		{"form match", newAccessKeyRequest(http.MethodPost, "/file", url.Values{"access_key": {"secret"}}, "", ""), accessKeySourceForm, false},
 		{"form mismatch", newAccessKeyRequest(http.MethodPost, "/file", url.Values{"access_key": {"wrong"}}, "", ""), accessKeySourceForm, true},
-		{"query match", newAccessKeyRequest(http.MethodGet, "/file?access_key=secret", nil, "", ""), accessKeySourceQuery, false},
-		{"query mismatch", newAccessKeyRequest(http.MethodGet, "/file?access_key=wrong", nil, "", ""), accessKeySourceQuery, true},
+		{"query is ignored", newAccessKeyRequest(http.MethodGet, "/file?access_key=secret", nil, "", ""), accessKeySourceNone, true},
 		{"no key", newAccessKeyRequest(http.MethodGet, "/file", nil, "", ""), accessKeySourceNone, true},
 	}
 

@@ -39,7 +39,7 @@ func TestShellPageKinds(t *testing.T) {
 
 	routeRequest(mux, "PUT", "/upload/notes.txt", strings.NewReader("A line of text.\n"), nil)
 	routeRequest(mux, "PUT", "/upload/report.txt", strings.NewReader("secret body"), map[string]string{
-		accessKeyHeaderName: "pw",
+		accessKeyHeaderName: "password1",
 	})
 
 	t.Run("home", func(t *testing.T) {
@@ -529,7 +529,7 @@ func TestShellNoscriptFormsSubmit(t *testing.T) {
 	}
 	_ = writer.WriteField("expires", "0")
 	_ = writer.WriteField("randomize", "true")
-	_ = writer.WriteField("access_key", "formpw")
+	_ = writer.WriteField("access_key", "formpassword")
 	if err := writer.Close(); err != nil {
 		t.Fatalf("could not close the multipart form: %v", err)
 	}
@@ -678,7 +678,7 @@ func TestShellAccessPageDoesNotLeak(t *testing.T) {
 	name := "protected-" + generateBarename() + ".txt"
 	content := strings.Repeat("z", 4321)
 	routeRequest(mux, "PUT", "/upload/"+name, strings.NewReader(content), map[string]string{
-		accessKeyHeaderName: "pw",
+		accessKeyHeaderName: "password1",
 		"Linx-Expiry":       "3600",
 	})
 

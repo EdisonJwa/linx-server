@@ -12,6 +12,11 @@ func deleteHandler(w http.ResponseWriter, r *http.Request) {
 
 	filename := r.PathValue("name")
 
+	// Same lock as an upload of this name, so a delete authorized against the
+	// old record cannot remove the file a replacement just stored.
+	unlock := uploadNameLocks.lock(filename)
+	defer unlock()
+
 	// Ensure that file exists and delete key is correct
 	metadata, err := storageBackend.Head(filename)
 	if err == backends.NotFoundErr {

@@ -175,8 +175,8 @@ func TestAccessKeyJSONErrorHasNoCookie(t *testing.T) {
 	serveUpload(t, name, "protected content", "k1")
 
 	w := doAccessKeyRequest(t, mux, "/"+name, map[string]string{"Accept": "application/json"}, nil, false)
-	if w.Code != http.StatusOK {
-		t.Fatalf("status = %d, want the display JSON response 200", w.Code)
+	if w.Code != http.StatusUnauthorized {
+		t.Fatalf("status = %d, want 401", w.Code)
 	}
 
 	var payload map[string]string

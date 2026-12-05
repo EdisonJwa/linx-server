@@ -3,6 +3,7 @@ package server
 import (
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
 	"os"
@@ -94,6 +95,13 @@ func fileServeHandler(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Security-Policy", Config.FileContentSecurityPolicy)
 	w.Header().Set("Referrer-Policy", Config.FileReferrerPolicy)
+	// An HTML document served from this host is a page on this host: it can
+	// phish and it can start a same-origin GET. Attachment keeps the browser
+	// from rendering it. SVG stays inline so a preview can show it; its
+	// scripts and forms are refused by the file policy.
+	if metadata.Mimetype == "text/html" || metadata.Mimetype == "application/xhtml+xml" {
+		w.Header().Set("Content-Disposition", "attachment")
+	}
 
 	w.Header().Set("Content-Type", metadata.Mimetype)
 	w.Header().Set("Content-Length", strconv.FormatInt(metadata.Size, 10))
@@ -115,7 +123,7 @@ func fileServeHandler(w http.ResponseWriter, r *http.Request) {
 
 			// Drop the headers that describe the file body before rendering the
 			// error, otherwise the stale Content-Length would truncate it.
-			for _, header := range []string{"Content-Length", "Content-Type", "Content-Range", "Etag", "Cache-Control", "Accept-Ranges"} {
+			for _, header := range []string{"Content-Length", "Content-Type", "Content-Disposition", "Content-Range", "Etag", "Cache-Control", "Accept-Ranges"} {
 				w.Header().Del(header)
 			}
 
@@ -124,7 +132,8 @@ func fileServeHandler(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 
-			oopsHandler(w, r, RespAUTO, err.Error())
+			log.Printf("serve %s: %v", fileName, err)
+			oopsHandler(w, r, RespAUTO, "Could not read the file.")
 			return
 		}
 	}
@@ -201,6 +210,12 @@ func validETag(s string) bool {
 }
 
 func checkFile(filename string) (metadata backends.Metadata, err error) {
+	// Same lock as an upload of this name. A GET that sees an expired record
+	// must not delete the file after an authorized replacement has stored new
+	// bytes under it.
+	unlock := uploadNameLocks.lock(filename)
+	defer unlock()
+
 	metadata, err = storageBackend.Head(filename)
 	if err != nil {
 		return

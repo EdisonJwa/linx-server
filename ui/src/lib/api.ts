@@ -198,12 +198,12 @@ export async function uploadRemote(
   const query = new URLSearchParams({ url })
   if (opts.randomize) query.set('randomize', 'yes')
   if (opts.expiry > 0) query.set('expiry', String(opts.expiry))
-  if (opts.accessKey) query.set('access_key', opts.accessKey)
   const headers: Record<string, string> = { Accept: 'application/json' }
+  if (opts.accessKey) headers['Linx-Access-Key'] = opts.accessKey
   if (opts.apiKey) headers['Linx-Api-Key'] = opts.apiKey
   let res: Response
   try {
-    res = await fetch(site.path + 'upload?' + query, { headers, signal, credentials: 'same-origin' })
+    res = await fetch(site.path + 'upload?' + query, { headers, signal, credentials: 'same-origin', cache: 'no-store' })
   } catch (err) {
     if (err instanceof DOMException && err.name === 'AbortError') throw new ApiError('The fetch was canceled.', 'aborted')
     throw new ApiError('The request did not reach the server.', 'network')

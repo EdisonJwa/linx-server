@@ -5,8 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/andreimarcu/linx-server/internal/middleware"
-	"github.com/andreimarcu/linx-server/internal/pastetype"
 	"io"
 	"mime/multipart"
 	"net/http"
@@ -15,6 +13,9 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/andreimarcu/linx-server/internal/middleware"
+	"github.com/andreimarcu/linx-server/internal/pastetype"
 
 	"github.com/andreimarcu/linx-server/backends"
 	"github.com/andreimarcu/linx-server/expiry"
@@ -59,6 +60,14 @@ func uploadPostHandler(w http.ResponseWriter, r *http.Request) {
 	// processUpload can compare its size with Config.MaxSize. The margin
 	// leaves room for the non-file form fields.
 	r.Body = http.MaxBytesReader(w, r.Body, Config.MaxSize+1<<20)
+	// FastCGI does not remove the multipart spool the way http.Server does
+	// in finishRequest. Anything over the memory limit would otherwise stay
+	// in the temp directory for the life of the process.
+	defer func() {
+		if r.MultipartForm != nil {
+			r.MultipartForm.RemoveAll()
+		}
+	}()
 
 	upReq := UploadRequest{}
 	uploadHeaderProcess(r, &upReq)
@@ -130,8 +139,16 @@ func uploadPostHandler(w http.ResponseWriter, r *http.Request) {
 		upReq.filename = r.PostFormValue("filename") + "." + extension
 	}
 
-	upReq.expiry = parseExpiry(r.PostFormValue("expires"))
-	upReq.accessKey = r.PostFormValue(accessKeyParamName)
+	// A form field wins when it is present. An empty field must not wipe a
+	// Linx-Expiry or Linx-Access-Key header: parseExpiry("") is "never" when
+	// -maxexpiry is unset, so a client that uses the same headers as PUT
+	// would otherwise store a file with no password and no expiry.
+	if expires := r.PostFormValue("expires"); expires != "" {
+		upReq.expiry = parseExpiry(expires)
+	}
+	if accessKey := r.PostFormValue(accessKeyParamName); accessKey != "" {
+		upReq.accessKey = accessKey
+	}
 
 	if r.PostFormValue("randomize") == "true" {
 		upReq.randomBarename = true
@@ -144,19 +161,17 @@ func uploadPostHandler(w http.ResponseWriter, r *http.Request) {
 			badRequestHandler(w, r, RespJSON, err.Error())
 			return
 		} else if err != nil {
-			oopsHandler(w, r, RespJSON, "Could not upload file: "+err.Error())
+			oopsHandler(w, r, RespJSON, safeClientMessage("Could not upload file", err))
 			return
 		}
 
-		js := generateJSONresponse(upload, r)
-		w.Header().Set("Content-Type", "application/json; charset=UTF-8")
-		w.Write(js)
+		writeUploadJSON(w, r, upload)
 	} else {
 		if err == FileTooLargeError || err == backends.FileEmptyError {
 			badRequestHandler(w, r, RespHTML, err.Error())
 			return
 		} else if err != nil {
-			oopsHandler(w, r, RespHTML, "Could not upload file: "+err.Error())
+			oopsHandler(w, r, RespHTML, safeClientMessage("Could not upload file", err))
 			return
 		}
 
@@ -182,19 +197,17 @@ func uploadPutHandler(w http.ResponseWriter, r *http.Request) {
 			badRequestHandler(w, r, RespJSON, err.Error())
 			return
 		} else if err != nil {
-			oopsHandler(w, r, RespJSON, "Could not upload file: "+err.Error())
+			oopsHandler(w, r, RespJSON, safeClientMessage("Could not upload file", err))
 			return
 		}
 
-		js := generateJSONresponse(upload, r)
-		w.Header().Set("Content-Type", "application/json; charset=UTF-8")
-		w.Write(js)
+		writeUploadJSON(w, r, upload)
 	} else {
 		if err == FileTooLargeError || err == backends.FileEmptyError {
 			badRequestHandler(w, r, RespPLAIN, err.Error())
 			return
 		} else if err != nil {
-			oopsHandler(w, r, RespPLAIN, "Could not upload file: "+err.Error())
+			oopsHandler(w, r, RespPLAIN, safeClientMessage("Could not upload file", err))
 			return
 		}
 
@@ -342,6 +355,9 @@ func processUpload(upReq UploadRequest) (upload Upload, err error) {
 	if fileBlacklist[strings.ToLower(upload.Filename)] {
 		return upload, errors.New("Prohibited filename")
 	}
+	if err := validateUserKeys(upReq.deleteKey, upReq.accessKey); err != nil {
+		return upload, err
+	}
 
 	// Get the rest of the metadata needed for storage
 	var fileExpiry time.Time
@@ -361,6 +377,14 @@ func processUpload(upReq UploadRequest) (upload Upload, err error) {
 	}
 
 	return
+}
+
+// writeUploadJSON sends the upload result. The body contains the delete key and
+// the access key, so a shared cache must not store it.
+func writeUploadJSON(w http.ResponseWriter, r *http.Request, upload Upload) {
+	w.Header().Set("Content-Type", "application/json; charset=UTF-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Write(generateJSONresponse(upload, r))
 }
 
 func generateJSONresponse(upload Upload, r *http.Request) []byte {
@@ -412,18 +436,28 @@ func barePlusExt(filename string) (barename, extension string) {
 	return
 }
 
+// maxExpirySeconds is the largest second count that survives conversion to a
+// time.Duration. time.Duration is an int64 of nanoseconds, so a larger count
+// wraps when multiplied by time.Second and the file expires in the past.
+const maxExpirySeconds = uint64(int64(^uint64(0)>>1) / int64(time.Second))
+
+func expirySeconds(seconds uint64) time.Duration {
+	if seconds > maxExpirySeconds {
+		seconds = maxExpirySeconds
+	}
+	return time.Duration(seconds) * time.Second
+}
+
 func parseExpiry(expStr string) time.Duration {
 	if expStr == "" {
-		return time.Duration(Config.MaxExpiry) * time.Second
-	} else {
-		fileExpiry, err := strconv.ParseUint(expStr, 10, 64)
-		if err != nil {
-			return time.Duration(Config.MaxExpiry) * time.Second
-		} else {
-			if Config.MaxExpiry > 0 && (fileExpiry > Config.MaxExpiry || fileExpiry == 0) {
-				fileExpiry = Config.MaxExpiry
-			}
-			return time.Duration(fileExpiry) * time.Second
-		}
+		return expirySeconds(Config.MaxExpiry)
 	}
+	fileExpiry, err := strconv.ParseUint(expStr, 10, 64)
+	if err != nil {
+		return expirySeconds(Config.MaxExpiry)
+	}
+	if Config.MaxExpiry > 0 && (fileExpiry > Config.MaxExpiry || fileExpiry == 0) {
+		fileExpiry = Config.MaxExpiry
+	}
+	return expirySeconds(fileExpiry)
 }

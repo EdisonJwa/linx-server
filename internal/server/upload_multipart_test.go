@@ -233,7 +233,7 @@ func TestConcurrentSameNameUploadDoesNotOverwrite(t *testing.T) {
 		up, err := processUpload(UploadRequest{
 			src:       strings.NewReader("first"),
 			filename:  "race.txt",
-			deleteKey: "key-one",
+			deleteKey: "key-one-ok",
 		})
 		results <- uploadResult{upload: up, err: err}
 	}()
@@ -253,7 +253,7 @@ func TestConcurrentSameNameUploadDoesNotOverwrite(t *testing.T) {
 		up, err := processUpload(UploadRequest{
 			src:       strings.NewReader("second"),
 			filename:  "race.txt",
-			deleteKey: "key-two",
+			deleteKey: "key-two-ok",
 		})
 		results <- uploadResult{upload: up, err: err}
 	}()
@@ -288,8 +288,8 @@ func TestConcurrentSameNameUploadDoesNotOverwrite(t *testing.T) {
 	if renamed == nil {
 		t.Fatal("second upload did not pick a different filename")
 	}
-	if kept.upload.Metadata.DeleteKey != "key-one" {
-		t.Fatalf("race.txt delete key = %q, want key-one", kept.upload.Metadata.DeleteKey)
+	if kept.upload.Metadata.DeleteKey != "key-one-ok" {
+		t.Fatalf("race.txt delete key = %q, want key-one-ok", kept.upload.Metadata.DeleteKey)
 	}
 	if got := atomic.LoadInt32(&backend.maxPutInFlight); got != 1 {
 		t.Fatalf("%d Puts ran concurrently, want 1", got)
@@ -303,8 +303,8 @@ func TestConcurrentSameNameUploadDoesNotOverwrite(t *testing.T) {
 	if content != "first" {
 		t.Fatalf("race.txt content = %q, want %q", content, "first")
 	}
-	if meta.DeleteKey != "key-one" {
-		t.Fatalf("race.txt delete key = %q, want key-one", meta.DeleteKey)
+	if meta.DeleteKey != "key-one-ok" {
+		t.Fatalf("race.txt delete key = %q, want key-one-ok", meta.DeleteKey)
 	}
 }
 

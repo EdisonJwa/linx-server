@@ -22,7 +22,6 @@ const (
 	accessKeySourceCookie
 	accessKeySourceHeader
 	accessKeySourceForm
-	accessKeySourceQuery
 )
 
 const accessKeyHeaderName = "Linx-Access-Key"
@@ -66,14 +65,9 @@ func checkAccessKey(r *http.Request, metadata *backends.Metadata) (accessKeySour
 		return accessKeySourceForm, errInvalidAccessKey
 	}
 
-	queryKey := r.URL.Query().Get(accessKeyParamName)
-	if queryKey != "" {
-		if keysMatch(queryKey, key) {
-			return accessKeySourceQuery, nil
-		}
-		return accessKeySourceQuery, errInvalidAccessKey
-	}
-
+	// A key in the query string is the request line: browser history and any
+	// proxy that logs it keep the password. Cookie, header and form body are
+	// the channels that carry it.
 	return accessKeySourceNone, errInvalidAccessKey
 }
 
@@ -150,8 +144,10 @@ func fileAccessHandler(w http.ResponseWriter, r *http.Request) {
 		}
 
 		if strings.EqualFold("application/json", r.Header.Get("Accept")) {
-			dec := json.NewEncoder(w)
-			_ = dec.Encode(map[string]string{
+			w.Header().Set("Content-Type", "application/json; charset=UTF-8")
+			w.Header().Set("Cache-Control", "no-store")
+			w.WriteHeader(http.StatusUnauthorized)
+			_ = json.NewEncoder(w).Encode(map[string]string{
 				"error": errInvalidAccessKey.Error(),
 			})
 

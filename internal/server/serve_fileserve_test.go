@@ -71,8 +71,11 @@ func TestDirectRouteBackendErrorIsA500(t *testing.T) {
 	if w.Code != http.StatusInternalServerError {
 		t.Fatalf("status = %d, want 500 (body: %q)", w.Code, w.Body.String())
 	}
-	if !strings.Contains(w.Body.String(), "oopscontent") && !strings.Contains(w.Body.String(), "GetObject failed") {
-		t.Fatalf("body = %q, want the oops page", w.Body.String())
+	if !strings.Contains(w.Body.String(), "Could not read the file.") {
+		t.Fatalf("body = %q, want the generic read error", w.Body.String())
+	}
+	if strings.Contains(w.Body.String(), "GetObject failed") {
+		t.Fatalf("body leaked the backend error: %q", w.Body.String())
 	}
 	// The stale file headers must not survive into the error response.
 	if got := w.Header().Get("Content-Length"); got == "11" {

@@ -1,8 +1,10 @@
 package server
 
 import (
+	"log"
 	"net/http"
 	"net/url"
+	"strings"
 )
 
 func extensionToHlLang(extension string) (hlExt string) {
@@ -82,22 +84,52 @@ var extensionToHl = map[string]string{
 func getSiteURL(r *http.Request) string {
 	if Config.SiteURL != "" {
 		return Config.SiteURL
-	} else {
-		u := &url.URL{}
-		u.Host = r.Host
-
-		if Config.SitePath != "" {
-			u.Path = Config.SitePath
-		}
-
-		if scheme := r.Header.Get("X-Forwarded-Proto"); scheme != "" {
-			u.Scheme = scheme
-		} else if Config.CertFile != "" || (r.TLS != nil && r.TLS.HandshakeComplete == true) {
-			u.Scheme = "https"
-		} else {
-			u.Scheme = "http"
-		}
-
-		return u.String()
 	}
+
+	u := &url.URL{Scheme: "http", Host: r.Host}
+	if Config.SitePath != "" {
+		u.Path = Config.SitePath
+	}
+	if Config.CertFile != "" || (r != nil && r.TLS != nil && r.TLS.HandshakeComplete) {
+		u.Scheme = "https"
+	}
+	// Only a real scheme is accepted. The raw header is otherwise copied into
+	// the URL, and "https://evil.example/phish#" becomes that host.
+	if scheme := forwardedProto(r); scheme != "" {
+		u.Scheme = scheme
+	}
+	return u.String()
+}
+
+// forwardedProto returns the closest proxy's scheme when it is exactly http
+// or https. Anything else, including a scheme that carries a host, is refused.
+func forwardedProto(r *http.Request) string {
+	if r == nil {
+		return ""
+	}
+	raw := r.Header.Get("X-Forwarded-Proto")
+	if raw == "" {
+		return ""
+	}
+	parts := strings.Split(raw, ",")
+	scheme := strings.ToLower(strings.TrimSpace(parts[len(parts)-1]))
+	if scheme == "http" || scheme == "https" {
+		return scheme
+	}
+	return ""
+}
+
+// safeClientMessage logs err and returns a sentence the client may see. An
+// error that carries a filesystem path (an os.PathError, or any message with
+// a slash) is replaced by prefix alone.
+func safeClientMessage(prefix string, err error) string {
+	log.Printf("%s: %v", prefix, err)
+	if err == nil {
+		return prefix
+	}
+	msg := err.Error()
+	if strings.ContainsAny(msg, `/\`) {
+		return prefix
+	}
+	return prefix + ": " + msg
 }
