@@ -12,8 +12,14 @@ type addheaders struct {
 
 func (a addheaders) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	for _, header := range a.headers {
-		headerSplit := strings.SplitN(header, ": ", 2)
-		w.Header().Add(headerSplit[0], headerSplit[1])
+		// A header configured without the ": " separator carries no value to
+		// add. setup() refuses those at startup, and skipping one here keeps a
+		// second config path from turning into a panic on a request goroutine.
+		name, value, ok := strings.Cut(header, ": ")
+		if !ok {
+			continue
+		}
+		w.Header().Add(name, value)
 	}
 
 	a.h.ServeHTTP(w, r)
