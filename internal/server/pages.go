@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"github.com/andreimarcu/linx-server/internal/web"
 	"html/template"
+	"log"
 	"net/http"
 	"strings"
 )
@@ -21,7 +22,8 @@ const (
 func indexHandler(w http.ResponseWriter, r *http.Request) {
 	view := &shellView{Title: homeTitle(r)}
 	if err := renderPage(w, r, http.StatusOK, &web.KindPage{Kind: "home"}, view); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		log.Printf("render home page: %v", err)
+		oopsHandler(w, r, RespHTML, "")
 	}
 }
 
@@ -132,7 +134,8 @@ func badRequestHandler(w http.ResponseWriter, r *http.Request, rt RespType, msg 
 		}
 		view := &shellView{Title: pageTitle(r, page.Title)}
 		if err := renderPage(w, r, http.StatusBadRequest, page, view); err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
+			log.Printf("render bad request page: %v", err)
+			oopsHandler(w, r, RespHTML, "")
 		}
 		return
 	} else if rt == RespPLAIN {
@@ -166,6 +169,7 @@ func unauthorizedHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	view := &shellView{Title: pageTitle(r, page.Title)}
 	if err := renderPage(w, r, http.StatusUnauthorized, page, view); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		log.Printf("render unauthorized page: %v", err)
+		oopsHandler(w, r, RespHTML, "")
 	}
 }
