@@ -1,0 +1,8 @@
+/* linx: the deal's faces, self-hosted (the page's Content-Security-Policy allows no font host).
+   Fontsource names its variable families with a "Variable" suffix, so the kit's three tokens point at
+   those names; everything else about them is as start.mjs printed it (assets/app/palette.css). */
+:root {
+  --font-display: "Host Grotesk Variable", "Host Grotesk", system-ui, sans-serif;
+  --font-text: "Host Grotesk Variable", "Host Grotesk", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+}

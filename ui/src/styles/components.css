@@ -1,0 +1,490 @@
+/* linx: what the kit lacks for the app's own controls, written on the kit's tokens only (system.css:
+   one button pair, one radius set, one control height). The kit's own files are never edited. */
+
+/* Tailwind reads the kit's grid classes as its own utilities: start-7 is inset-inline-start to it, and
+   container a breakpoint width. The kit's meaning stands (a column's start, the page's one .wrap), so
+   never write class="container" (use .wrap), and a column class never offsets its box. */
+.grid > :is([class*="start-"], [class*="end-"]) { inset-inline: auto; }
+
+/* buttons: the kit's .btn on other grounds. No fill until the pointer is on it; a destructive action in
+   the form's error red (system.css .form --error: 4.5:1 on a light or a dark ground) */
+.btn--ghost { background: transparent; color: var(--ink); }
+.btn--ghost:hover { background: color-mix(in oklab, var(--ink) 8%, transparent); }
+.btn--danger { --error: color-mix(in oklab, #d92d20 72%, var(--ink)); background: var(--error); color: var(--bg); }
+.btn--danger:hover { background: color-mix(in oklab, var(--error) 86%, var(--ink)); }
+.btn:disabled, .btn[aria-disabled="true"] { opacity: 0.55; pointer-events: none; }
+.btn--icon { width: var(--btn-h); padding: 0; }
+.btn--icon.btn--sm { width: var(--btn-h-sm); }
+.btn--icon > svg { width: var(--icon); height: var(--icon); }
+/* the menu's button reads as a control on the page's ground (a drawn edge, not a ghost), and takes a
+   thumb's target on a phone */
+.menu-trigger { border: 1px solid var(--line); background: var(--bg); }
+.menu-trigger:hover { border-color: var(--line-strong); background: var(--bg); }
+@media (max-width: 639px) { .menu-trigger { width: var(--btn-h); height: var(--btn-h); } }
+
+/* fields: the kit's .field (a label above its control). A control that is not an input, select or
+   textarea (a combobox, a file button) takes the same look from .control */
+.field { color: var(--ink); }
+/* a hint sits under its label on its own line (the kit's label is inline: without this the words
+   run on after the label) */
+.field__hint { display: block; font-weight: 400; color: var(--muted); }
+/* the edge of a control is its boundary on the ground it sits on, and keeps 3:1 there (the kit's
+   --line-strong is a hairline, under 3:1). The same mix serves on a card, on the window and in a
+   dialog, each with its own --bg: 60% ink, measured 4.14:1 on the page and 4.11:1 on a card. (It
+   comes after .control's own shorthand, which would set the colour back.) */
+.control {
+  display: inline-flex; align-items: center; gap: var(--s-2); width: 100%; height: var(--btn-h);
+  padding: 0 var(--s-3); border: 1px solid var(--line-strong); border-radius: var(--r-sm);
+  background: var(--bg); color: var(--ink); font: 400 var(--t-body)/1.4 var(--font-text);
+}
+.control, .field :is(input, select, textarea) { border-color: color-mix(in oklab, var(--ink) 60%, var(--bg)); }
+:root { --error: color-mix(in oklab, #d92d20 72%, var(--ink)); }
+.control[aria-invalid="true"] { border: 2px solid var(--error); }
+/* a field that is one row: its label on the left, the control on the right; a hint or an error under
+   the two */
+.field--row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s-3); }
+.field--row > :is(.field__hint, .field__error) { flex-basis: 100%; }
+.field--row > label { display: inline-flex; align-items: center; min-height: var(--btn-h-sm); }
+
+/* the kit's pill secondary is a tonal fill with no edge, which all but vanishes on this palette's
+   ground (1.2:1): the same fill with a drawn edge, 3:1 against the ground */
+html[data-buttons="pill"] .btn--secondary { border-color: color-mix(in oklab, var(--ink) 55%, transparent); }
+html[data-buttons="pill"] .btn--secondary:hover { border-color: color-mix(in oklab, var(--ink) 70%, transparent); }
+
+/* a switch (a checkbox's shape for on and off): 36 x 20 with a 16 thumb, the action colour when on.
+   It is a button: the browser's own 2px border and margin are taken off, or the thumb overflows the
+   track; its ::before widens the touch target to 44px without changing what is seen. The track at
+   rest keeps a 3:1 contrast against the surface it sits on (system.css hairlines are lighter than a
+   control's boundary may be): 58% ink, measured 3.57:1 */
+.switch {
+  position: relative; display: inline-grid; align-items: center; width: 36px; height: 20px; margin: 0; padding: 2px; flex: none;
+  border: 0; border-radius: 999px; background: color-mix(in oklab, var(--ink) 58%, transparent);
+  cursor: pointer; transition: background-color var(--dur) var(--ease);
+}
+.switch::before { content: ""; position: absolute; inset: -12px -6px; }
+.switch[data-state="checked"] { background: var(--action); }
+.switch__thumb { display: block; width: 16px; height: 16px; border-radius: 50%; background: var(--bg); transform: translateX(0); transition: transform var(--dur) var(--ease); }
+.switch[data-state="checked"] .switch__thumb { background: var(--action-ink); transform: translateX(16px); }
+
+/* progress: the native element, its bar in the action colour */
+.progress { appearance: none; display: block; width: 100%; height: 6px; border: 0; border-radius: 999px; overflow: hidden; background: color-mix(in oklab, var(--ink) 12%, transparent); color: var(--action); }
+.progress::-webkit-progress-bar { background: transparent; }
+.progress::-webkit-progress-value { background: var(--action); border-radius: 999px; }
+.progress::-moz-progress-bar { background: var(--action); border-radius: 999px; }
+
+.window { display: flex; flex-direction: column; min-height: 0; background: var(--bg); color: var(--ink); border: 1px solid var(--line); border-radius: 12px; }
+.window__bar { display: flex; align-items: center; gap: var(--s-3); height: 44px; padding: 0 var(--s-4); border-bottom: 1px solid var(--line); flex: none; font-size: var(--t-small); color: var(--muted); }
+.window__bar .ui-dots i { background: color-mix(in oklab, var(--ink) 14%, transparent); }
+.window__title { font-weight: 500; color: var(--ink); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* the limit on the bar's right stays on one line; the title gives way and is cut with an ellipsis */
+.window__bar > :last-child { flex: none; white-space: nowrap; }
+.window__body { display: flex; flex: 1 1 auto; flex-direction: column; gap: var(--s-4); min-height: 0; padding: var(--s-5); overflow: auto; }
+
+/* the drop zone: one dashed frame that takes a dropped or pasted file, or a click. The frame is the
+   control's own boundary, so it keeps 3:1 against the surface like every other control's edge (it
+   sits on the window's ground, the same as the controls beside it: 4.14:1) */
+.dropzone {
+  display: grid; justify-items: center; align-content: center; gap: var(--s-2); min-height: 168px; padding: var(--s-5);
+  border: 1px dashed color-mix(in oklab, var(--ink) 60%, var(--bg)); border-radius: var(--r-md); background: var(--surface); color: var(--muted);
+  text-align: center; cursor: pointer;
+  transition: border-color var(--dur) var(--ease), background-color var(--dur) var(--ease), color var(--dur) var(--ease);
+}
+.dropzone:hover { border-color: var(--ink); color: var(--ink); }
+.dropzone[data-over="true"] { border-color: var(--action); background: color-mix(in oklab, var(--accent) 14%, var(--bg)); color: var(--ink); }
+.dropzone__title { font-size: var(--t-lead); color: var(--ink); }
+.dropzone__hint { font-size: var(--t-small); }
+/* the strip the target becomes after the first upload: it keeps its own height when the window is
+   short (the rows under it scroll instead of it being squeezed over them) */
+.dropzone--slim { flex: none; min-height: 0; padding: var(--s-3) var(--s-4); grid-auto-flow: column; justify-content: center; align-items: center; }
+
+/* one upload in the list */
+.upload { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: var(--s-3); row-gap: var(--s-2); padding-block: var(--s-3); border-top: 1px solid var(--line); }
+/* the name wraps inside its column rather than being cut: a link's own name is read whole, however
+   long the instance's names are */
+.upload__text { min-width: 0; }
+.upload__name { min-width: 0; overflow-wrap: anywhere; font-weight: 500; color: var(--ink); }
+.upload__meta { display: flex; flex-wrap: wrap; gap: var(--s-1) var(--s-3); font-size: var(--t-small); color: var(--muted); }
+.upload__meta time, .upload__meta .mono { color: var(--ink); }
+.upload__actions { display: flex; align-items: center; gap: var(--s-1); grid-row: 1 / span 2; grid-column: 2; }
+.upload__bar { grid-column: 1 / -1; }
+.upload__error { grid-column: 1 / -1; display: flex; align-items: start; gap: var(--s-2); font-size: var(--t-small); color: var(--error); }
+.upload__error::before { content: "!"; display: inline-grid; place-items: center; flex: none; width: 16px; height: 16px; margin-top: 2px; border-radius: 50%; background: var(--error); color: var(--bg); font-size: 12px; line-height: 1; }
+.upload[data-state="deleted"] .upload__name { color: var(--muted); text-decoration: line-through; text-decoration-color: var(--line-strong); }
+
+/* a link to copy: the address in the mono face, cut with an ellipsis, the copy button at its right */
+.copyline { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--s-1); }
+.copyline__value { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-mono); font-size: var(--t-small); }
+.copyline input { all: unset; box-sizing: border-box; }
+
+/* a menu, a tooltip and a small panel on the top layer */
+.surface {
+  z-index: 60; min-width: 176px; padding: var(--s-1); border: 1px solid var(--line); border-radius: var(--r-md);
+  background: var(--bg); color: var(--ink); box-shadow: 0 12px 32px -12px color-mix(in oklab, #000 60%, transparent);
+  font-size: var(--t-small);
+}
+.surface__item { display: flex; align-items: center; gap: var(--s-2); width: 100%; min-height: var(--btn-h-sm); padding: 0 var(--s-3); border: 0; border-radius: var(--r-sm); background: none; color: var(--ink); font: 400 var(--t-small)/1.2 var(--font-text); text-align: left; cursor: pointer; }
+.surface__item[data-highlighted], .surface__item:hover { background: color-mix(in oklab, var(--ink) 8%, transparent); }
+.surface__item[data-danger][data-highlighted], .surface__item[data-danger]:hover { background: color-mix(in oklab, var(--error) 18%, transparent); color: var(--error); }
+.surface__label { padding: var(--s-2) var(--s-3) var(--s-1); font-size: var(--t-label); font-weight: 500; color: var(--muted); }
+.surface__sep { height: 1px; margin: var(--s-1) 0; background: var(--line); }
+.tooltip { z-index: 70; max-width: 260px; padding: var(--s-2) var(--s-3); border-radius: var(--r-sm); background: var(--ink); color: var(--bg); font-size: var(--t-small); line-height: 1.4; }
+
+/* a dialog: the native element in the top layer, its own scroll held in */
+dialog:modal { overscroll-behavior: contain; }
+dialog::backdrop { overflow: hidden; overscroll-behavior: contain; background: color-mix(in oklab, #000 60%, transparent); }
+.dialog { width: min(calc(100% - 2 * var(--gut)), 440px); max-height: calc(100svh - 2 * var(--gut)); padding: 0; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--bg); color: var(--ink); overflow: auto; }
+.dialog::backdrop { animation: linx-fade var(--dur) var(--ease); }
+.dialog[open] { animation: linx-rise 220ms var(--ease); }
+.dialog__body { display: grid; gap: var(--s-4); padding: var(--s-6); }
+/* the kit gives every .btn position: relative under a selector this file may not match; this is the
+   one that outranks it, so the close button sits in the dialog's corner and not in its flow */
+body .dialog .dialog__close.btn { position: absolute; top: var(--s-3); right: var(--s-3); }
+@keyframes linx-fade { from { opacity: 0; } }
+@keyframes linx-rise { from { opacity: 0; translate: 0 12px; } }
+
+/* toasts: a small panel at the foot of the screen, in the page's colours */
+.toaster { font-family: var(--font-text); }
+.toast { border-radius: var(--r-md) !important; background: var(--surface) !important; border: 1px solid var(--line) !important; color: var(--ink) !important; font-size: var(--t-small) !important; box-shadow: 0 12px 32px -12px color-mix(in oklab, #000 60%, transparent) !important; }
+.toast [data-title] { font-weight: 500; color: var(--ink) !important; }
+.toast [data-description] { color: var(--muted) !important; }
+
+/* the upload window's options: three equal cells side by side while the window is wide enough for
+   the three (the two switches then sit on the same lines), a wide field taking the whole row under
+   them. In a narrower window (a tablet, a phone) the same three options become three rows, each with
+   its label on the left and its control on the right, so the group never breaks into an uneven two
+   and one */
+.upload-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: var(--s-4) var(--s-4); align-items: end; flex: none; }
+.upload-options__wide { grid-column: 1 / -1; }
+.upload-options__fetch { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--s-2); align-items: center; }
+.upload-options__fetch .btn { height: var(--btn-h); }
+.window__body { container-type: inline-size; }
+@container (max-width: 520px) {
+  .upload-options { grid-template-columns: minmax(0, 1fr); gap: var(--s-2); }
+  .upload-options > .field { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s-2) var(--s-4); }
+  .upload-options > .field > :is(input, select) { width: min(100%, 240px); }
+  .upload-options > .field > :is(.field__hint, .field__error, .upload-options__fetch) { flex-basis: 100%; }
+}
+
+/* the list of uploads; the latest result's card follows it in the flow (above). It is the one part
+   of the window that gives up its height: the target and the options stay where they are, and the
+   rows scroll inside the list once it has more than the window's room */
+.uploads { display: grid; gap: 0; margin: 0; padding-block: 2px; list-style: none; flex: 0 1 auto; min-height: 0; overflow-y: auto; }
+.uploads:empty { display: none; }
+.upload-glyph { width: 32px; height: 32px; fill: none; stroke: var(--action); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+
+/* the card of the latest result: the kit's float look (.ly-float: the same border, radius and
+   padding), but the window's own foot, under the part that scrolls. The kit floats it over a
+   picture's corner; here it would lie over the options whenever the window is shorter than the room
+   set aside for it. As the foot it is in view whatever the window's height and however long the
+   list grows above it */
+.window .upload-float { position: static; z-index: auto; width: auto; flex: none; margin: 0 var(--s-5) var(--s-5); }
+.upload-float__copy { justify-self: start; margin-top: var(--s-1); }
+.upload-float .ly-float__title { min-width: 0; overflow-wrap: anywhere; }
+
+/* the pages that are not the first: the same wrap, its words taking the height the screen leaves, and
+   the instance's foot at the bottom edge (its own padding is the page's last air) */
+.tool { display: flex; flex-direction: column; padding-top: calc(var(--nav) + var(--s-7)); padding-bottom: 0; min-height: 100svh; }
+.tool > .wrap { flex: 1 0 auto; }
+/* an instance that lists no links has no foot: the words keep the page's bottom air themselves */
+.tool > .wrap:last-child { padding-bottom: var(--s-8); }
+/* the pages after the first: their one title is the second size, not the front page's */
+.tool h1 { font-size: var(--t-h2); line-height: 1.1; }
+
+/* a list row's second line (the kit's .rows): under the name, never run on after it */
+.rows .rows__name small { display: block; font-weight: 400; color: var(--muted); font-size: var(--t-small); }
+
+/* before the first upload the drop zone takes the window's spare height: a large target, no empty
+   frame. The window is as tall as the first screen leaves it, so on a short screen (a laptop's
+   browser window: about 650px) the zone gives its height up, down to a strip, for the options and
+   the result card under it: nothing then scrolls inside the window */
+.dropzone--fill { flex: 1 1 auto; min-height: clamp(64px, calc(100svh - 510px), 168px); }
+/* a phone: the window is a block of the first screen's own flow, as tall as what it holds (the kit
+   floats it over the picture box and squeezes it to the screen's remainder, which here is less than
+   the target and the options need). With spare room the box still grows to fill the screen; without
+   it the page scrolls, not the window. The zone is one strip, the options keep their rows, and the
+   list scrolls within a bound */
+@media (max-width: 639px) {
+  .window__body { padding: var(--s-3) var(--s-4); gap: var(--s-2); }
+  .uploads { max-height: 40svh; overflow: auto; }
+  /* no result card on a phone: the first screen has no room under the options for it, and the
+     list's own first row says the same (the name, the expiry, a copy button, the menu) */
+  .window .upload-float { display: none; }
+}
+/* a short screen from a tablet up (a laptop's browser window: about 650px, as little as 600): the
+   window is as tall as the first screen leaves it, so everything in it gives up some air. Before the
+   first upload the card has nothing to say that the drop zone has not said. Once there is a result
+   the card takes the foot, and the options stand in one row (three cells wide enough for it) so that
+   the target and the options still fit in what is left; the list of uploads scrolls above them */
+@media (min-width: 640px) and (max-height: 700px) {
+  .window__body { padding: var(--s-4); gap: var(--s-2); }
+  .upload-float[data-quiet] { display: none; }
+  .window .upload-float { padding: var(--s-3) var(--s-4); margin: 0 var(--s-4) var(--s-4); }
+  /* a finished upload's card stands on two rows: its two lines on the left, the copy button beside
+     them on the right, so it costs the window one height and not three */
+  .window .upload-float:not([data-quiet]) { grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--s-4); align-items: center; }
+  .window .upload-float:not([data-quiet]) .upload-float__copy { grid-column: 2; grid-row: 1 / span 2; margin-top: 0; }
+  @container (min-width: 470px) {
+    .upload-options { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .upload-options > .field { display: grid; gap: var(--s-1); }
+    .upload-options > .field > :is(input, select) { width: 100%; }
+  }
+}
+
+/* ---------------------------------------------------------------- the inner pages */
+.wrap.narrow { max-width: 640px; }
+/* a tool page's foot: the kit's closing footer cut to one line of the instance's links. The kit sets
+   its heights and a two-row grid on footer.closing and its wrap; the fuller selector here is the one
+   that lets the page end on its own content */
+.footer.closing.tool-foot { height: auto; min-height: 0; padding-block: var(--s-6) var(--s-8); border-top: 1px solid var(--line); }
+.footer.closing.tool-foot > .wrap { display: block; height: auto; }
+.tool-foot__links { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--s-6); font-size: var(--t-small); }
+.tool-foot__links a { display: inline-flex; align-items: center; min-height: 24px; color: var(--muted); text-decoration: none; }
+.tool-foot__links a:hover { color: var(--ink); }
+.tool-foot__links a[aria-current="page"] { color: var(--ink); font-weight: 500; }
+/* the kit's phone rule: a link outside a line of running text is a 44px target */
+@media (max-width: 639px) { .tool-foot__links a { min-width: 44px; min-height: 44px; } }
+
+/* one file: its name and facts, what to do with it, then the file */
+.file-head { display: grid; gap: var(--s-4); margin-bottom: var(--s-6); }
+.file-name { font-family: var(--font-mono); font-size: var(--t-h2); line-height: 1.15; overflow-wrap: anywhere; }
+.file-meta { display: flex; flex-wrap: wrap; gap: var(--s-1) var(--s-4); font-size: var(--t-small); color: var(--muted); }
+.file-meta time { color: var(--ink); }
+/* the header's own gap is the row's air above; the kit's .btn-row would add its own on top */
+.file-actions { margin-top: 0; }
+/* a phone: the three actions do not fit one line under a long name. The first takes the whole
+   width, the download takes the next line with the menu's square at its right */
+@media (max-width: 639px) {
+  .file-actions { display: grid; grid-template-columns: minmax(0, 1fr) var(--btn-h); gap: var(--s-2); }
+  .file-actions > :first-child { grid-column: 1 / -1; }
+  .file-actions .btn { width: 100%; }
+}
+.viewer { border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface); overflow: hidden; }
+.viewer--media { display: grid; place-items: center; padding: var(--s-5); }
+.viewer--media img, .viewer--media video { max-width: 100%; max-height: 78svh; width: auto; height: auto; border-radius: var(--r-md); }
+.viewer--audio { display: grid; place-items: center; padding: var(--s-6) var(--s-5); }
+.viewer--audio audio { width: 100%; max-width: 560px; }
+.viewer--document iframe { display: block; width: 100%; height: 82svh; border: 0; background: #fff; }
+.viewer--document p { padding: var(--s-3) var(--s-4) var(--s-4); }
+/* the copy button is a full 44px control: the bar is its height plus one hair, and its words sit on
+   the control's own middle line */
+.viewer__bar { display: flex; align-items: center; justify-content: space-between; gap: var(--s-3); padding: var(--s-1) var(--s-2) var(--s-1) var(--s-4); border-bottom: 1px solid var(--line); }
+/* a bar with one control (a story's copy button) keeps it at the right, where a text file's is */
+.viewer__bar > :only-child { margin-left: auto; }
+.viewer__toggle { display: inline-flex; align-items: center; gap: var(--s-2); font-size: var(--t-small); font-weight: 500; cursor: pointer; }
+.viewer__code { margin: 0; max-height: 78svh; padding: var(--s-4) var(--s-5); overflow: auto; font: 400 var(--t-body)/1.6 var(--font-mono); tab-size: 4; }
+.viewer__code.is-wrap { white-space: pre-wrap; overflow-wrap: anywhere; }
+.story { margin: 0; max-height: 78svh; padding: var(--s-5); overflow: auto; font: 400 var(--t-lead)/1.7 var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.story__quote { color: color-mix(in oklab, var(--action) 82%, var(--ink)); }
+.viewer--download { display: grid; gap: var(--s-4); justify-items: start; padding: var(--s-6); }
+.archive { display: grid; gap: var(--s-1); max-height: 50svh; margin: 0; padding: var(--s-4) var(--s-5); overflow: auto; border: 1px solid var(--line); border-radius: var(--r-md); list-style: none; font-size: var(--t-small); overflow-wrap: anywhere; }
+
+/* syntax colours: the action for words, the accent for literals, the muted for comments. The action
+   itself is 4.11:1 on the surface this code sits on, under AA for body text, so the groups that take
+   the action are mixed toward the ink until they pass (82% action, measured 4.89:1); the literal
+   group already passes (55% accent, 6.32:1). A story's quoted lines and a diff's added lines are
+   body text on the same surface, so they take the same mix (measured 4.89:1); a diff's removed
+   lines take the form's error red (measured 4.51:1) */
+.hljs-keyword, .hljs-built_in, .hljs-title, .hljs-section, .hljs-selector-tag, .hljs-tag, .hljs-name { color: color-mix(in oklab, var(--action) 82%, var(--ink)); }
+.hljs-string, .hljs-attr, .hljs-attribute, .hljs-template-variable, .hljs-regexp, .hljs-selector-class, .hljs-selector-id { color: color-mix(in oklab, var(--accent) 55%, var(--ink)); }
+.hljs-comment, .hljs-quote { color: var(--muted); font-style: italic; }
+.hljs-number, .hljs-literal, .hljs-symbol, .hljs-bullet, .hljs-meta { color: var(--ink); }
+.hljs-deletion { color: var(--error); }
+.hljs-addition { color: color-mix(in oklab, var(--action) 82%, var(--ink)); }
+
+/* prose: markdown pages and the API page. One column that cannot be widened by what it holds (a
+   long address, a wide table, a long line of code): the block keeps the column's width and the
+   text breaks inside it, the code and the tables scroll */
+.prose { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s-4); max-width: 76ch; }
+.prose > * { min-width: 0; }
+.prose > :not(pre, .codeblock, .table-scroll) { overflow-wrap: anywhere; }
+.prose > :is(h1, h2, h3):first-child { margin-top: 0; }
+.prose h1 { font-size: var(--t-h3); line-height: 1.1; }
+/* the page's own title keeps the second size even inside prose: the API page's header, and a custom
+   page's first and only h1 */
+.prose .section-head h1, .prose > h1:first-child { font-size: var(--t-h2); }
+.prose h2 { margin-top: var(--s-6); font-size: var(--t-h3); }
+.prose h3 { margin-top: var(--s-5); font-family: var(--font-text); font-size: var(--t-card); font-weight: 500; }
+.prose a { color: var(--ink); text-decoration: underline; text-decoration-color: var(--line-strong); text-underline-offset: 4px; }
+.prose a:hover { text-decoration-color: var(--action); }
+.prose code { padding: 2px 6px; border-radius: var(--r-sm); background: var(--surface); font-family: var(--font-mono); font-size: var(--t-small); }
+.prose pre { margin: 0; padding: var(--s-4) var(--s-5); overflow: auto; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface); }
+.prose pre code { padding: 0; background: none; font-size: var(--t-small); line-height: 1.6; }
+.prose :is(ul, ol) { display: grid; gap: var(--s-1); padding-left: var(--s-5); list-style: revert; }
+.prose blockquote { margin: 0; padding-left: var(--s-4); border-left: 2px solid var(--line-strong); color: var(--muted); }
+.prose img { max-width: 100%; border-radius: var(--r-md); }
+.prose table { width: 100%; border-collapse: collapse; font-size: var(--t-small); }
+.prose :is(th, td) { padding: var(--s-2) var(--s-3); border-bottom: 1px solid var(--line); text-align: left; }
+/* a table wider than the column scrolls inside the region the server wraps it in (markdown.go
+   scrollTables); its cells keep whole words. The region is a tab stop, so a keyboard can scroll it */
+.table-scroll { max-width: 100%; overflow-x: auto; overscroll-behavior-x: contain; border-radius: var(--r-sm); }
+.table-scroll:focus-visible { outline: 2px solid var(--action); outline-offset: 2px; }
+.table-scroll table { overflow-wrap: normal; }
+.prose hr { width: 100%; border: 0; border-top: 1px solid var(--line); }
+/* a command to copy: the upload window in miniature. Its bar holds the copy button beside the code,
+   never over it, so a long line scrolls under nothing (the kit gives every .btn position: relative
+   under a stronger selector than this file may match) */
+.codeblock { overflow: hidden; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface); }
+.codeblock__bar { display: flex; align-items: center; gap: var(--s-3); height: 44px; padding: 0 var(--s-1) 0 var(--s-4); border-bottom: 1px solid var(--line); font-size: var(--t-small); color: var(--muted); }
+.codeblock__bar .ui-dots i { background: color-mix(in oklab, var(--ink) 14%, transparent); }
+.codeblock__bar .btn { margin-left: auto; }
+.codeblock__pre { margin: 0; padding: var(--s-4) var(--s-5); overflow: auto; font: 400 var(--t-small)/1.6 var(--font-mono); white-space: pre; }
+/* a command wraps at the column's edge, so no line hides under a sideways scroll; an answer keeps
+   its own lines and scrolls */
+.codeblock--wrap .codeblock__pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+/* the API page is read, not scanned: a column of its own, and from a wide screen an index beside it
+   that stays in view while the text moves */
+.prose.api { max-width: 800px; }
+/* the head is the article's own column, not the kit head's 760: the h1 and its line start and end
+   on the sections' lines */
+.prose.api > .section-head { max-width: none; }
+.api-index { display: none; }
+.api-index__title { margin-bottom: var(--s-2); font-size: var(--t-label); font-weight: 500; color: var(--muted); }
+.api-index ol { display: grid; gap: var(--s-2); margin: 0; padding: 0; list-style: none; font-size: var(--t-small); }
+.api-index a { color: var(--muted); text-decoration: none; }
+.api-index a:hover { color: var(--ink); }
+.prose.api :is(h2, h3) { scroll-margin-top: calc(var(--nav) + var(--s-4)); }
+/* from 1200 the index stands beside the text, one gap from it (not at the container's far edge,
+   where it reads as another column's): it stays in view while the text moves */
+@media (min-width: 1200px) {
+  .api-layout { display: grid; grid-template-columns: minmax(0, 800px) max-content; justify-content: start; align-items: start; column-gap: var(--s-8); }
+  .api-index { display: block; grid-column: 2; grid-row: 1; position: sticky; top: calc(var(--nav) + var(--s-4)); }
+}
+.api__headers { display: grid; grid-template-columns: max-content 1fr; gap: var(--s-2) var(--s-5); margin: 0; font-size: var(--t-small); }
+.api__headers dt { font-family: var(--font-mono); color: var(--ink); }
+.api__headers dd { margin: 0; color: var(--muted); }
+@media (max-width: 639px) { .api__headers { grid-template-columns: minmax(0, 1fr); gap: var(--s-1); } .api__headers dd { margin-bottom: var(--s-3); } }
+/* under 1200 the index is the page's own closed list, under its head, opened on request */
+.api-toc { display: none; }
+@media (max-width: 1199px) {
+  .api-toc { display: block; margin-bottom: var(--s-2); border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface); }
+  .api-toc ol { display: grid; gap: 0; margin: 0; padding: var(--s-1) var(--s-4) var(--s-3); border-top: 1px solid var(--line); list-style: none; font-size: var(--t-small); }
+  .api-toc a { display: inline-flex; align-items: center; min-height: 44px; color: var(--ink); text-decoration: none; }
+  .api-toc a:hover { color: var(--action); }
+}
+
+/* a closed list or form opened on request: the API page's index, a text file's copy form. Its
+   summary is the control, a row with a chevron */
+.api-toc > summary, .copy > summary {
+  display: flex; align-items: center; gap: var(--s-3); min-height: var(--btn-h); padding: 0 var(--s-4);
+  font-size: var(--t-small); font-weight: 500; color: var(--ink); cursor: pointer; list-style: none;
+}
+.api-toc > summary::-webkit-details-marker, .copy > summary::-webkit-details-marker { display: none; }
+.api-toc > summary::after, .copy > summary::after {
+  content: ""; flex: none; width: 7px; height: 7px; margin-left: auto;
+  border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor;
+  transform: translateY(-2px) rotate(45deg); transition: transform var(--dur) var(--ease);
+}
+.api-toc[open] > summary::after, .copy[open] > summary::after { transform: translateY(1px) rotate(-135deg); }
+.api-toc > summary:hover, .copy > summary:hover { color: var(--action); }
+.api-toc > summary:focus-visible, .copy > summary:focus-visible { outline: 2px solid var(--action); outline-offset: -2px; border-radius: var(--r-md); }
+
+/* the paste page, and the copy form of a text file's page (file.tsx): the words, the text, then
+   what names and limits it, and the button. Three layouts, each keeping the button on the first
+   screen:
+   a phone or a tablet   the button follows the text at once, the choices come last;
+   a short laptop screen the choices stand in one row under the text, the button last;
+   a tall screen         the choices stand in a column beside the text, the button under both */
+.paste__form { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-areas: "head" "editor" "submit" "side"; gap: var(--s-5); }
+.paste__head { grid-area: head; }
+/* the kit's head carries its own air below it; in the grid the row gap is that air */
+.paste__form > .paste__head { margin-bottom: 0; }
+.paste__side { grid-area: side; display: grid; gap: var(--s-5); }
+.paste__submit { grid-area: submit; display: grid; gap: var(--s-4); }
+/* the form without a head of its own (the copy form) */
+.paste__form--plain { grid-template-areas: "editor" "submit" "side"; }
+/* the choices: as many to a line as the width has room for */
+.paste__options { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: var(--s-4); align-items: start; }
+/* the password's switch and its field stand apart from the other choices */
+.paste__access { display: grid; gap: var(--s-4); padding-top: var(--s-4); border-top: 1px solid var(--line); }
+@media (min-width: 1024px) {
+  .paste__form { grid-template-columns: minmax(0, 1fr) minmax(280px, 360px); grid-template-areas: "head head" "editor side" "submit submit"; column-gap: var(--s-7); }
+  .paste__form--plain { grid-template-areas: "editor side" "submit submit"; }
+  .paste__options { grid-template-columns: minmax(0, 1fr); }
+}
+/* a short screen from a small laptop up (a laptop's browser window: 650 to about 880): the column
+   beside the text would stand taller than the screen leaves and carry the button under the fold */
+@media (min-width: 1024px) and (max-height: 879px) {
+  .paste__form { grid-template-columns: minmax(0, 1fr); grid-template-areas: "head" "editor" "side" "submit"; }
+  .paste__form--plain { grid-template-areas: "editor" "side" "submit"; }
+  .paste__side { grid-template-columns: minmax(0, 1fr) minmax(240px, 300px); gap: var(--s-4); align-items: start; }
+  .paste__options { grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); }
+  .paste__access { padding: 0 0 0 var(--s-4); border-top: 0; border-left: 1px solid var(--line); }
+  .paste__form:not(.paste__form--plain) .field .paste__editor { min-height: 0; height: clamp(160px, calc(100svh - 500px), 420px); }
+}
+/* the editor is the page: it takes the height the first screen has to spare, so its button stays in
+   view there, and it grows with the column beside it. (The fuller selector is the one over the
+   kit's .field textarea.) */
+.paste__editor-field { display: flex; flex-direction: column; }
+.field .paste__editor { flex: 1 1 auto; min-height: clamp(240px, calc(100svh - 430px), 720px); font-family: var(--font-mono); font-size: var(--t-small); line-height: 1.6; }
+/* a phone stacks its choices under the button, so the first screen has less to spare */
+@media (max-width: 639px) { .field .paste__editor { min-height: clamp(120px, calc(100svh - 640px), 260px); } }
+/* the copy form sits under a file of its own: one height, whatever the screen */
+.paste__form--plain .paste__editor { min-height: 240px; }
+/* the kit stacks a button row on a phone (a column, centred): here the button keeps its place at
+   the start of a row, and the link that comes back stands beside it */
+.paste__submit .btn-row { display: flex; flex-direction: row; flex-wrap: wrap; align-items: center; gap: var(--s-3); margin-top: 0; }
+/* the link that comes back: beside the button where there is room for it, under the button where
+   there is not. Its name wraps inside, whole */
+.paste__result {
+  display: flex; flex: 1 1 240px; flex-wrap: wrap; align-items: center; gap: var(--s-2) var(--s-3); min-width: 0; max-width: 100%;
+  padding: var(--s-2) var(--s-4) var(--s-3); border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface);
+}
+.paste__result .upload__name { flex: 1 1 100%; }
+
+/* a text or a story file's text as the start of a new paste: closed until asked for (the page is
+   the file; this is its side door), in the viewer's own frame under it */
+.copy { margin-top: var(--s-6); border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface); }
+.copy__body { padding: var(--s-2) var(--s-5) var(--s-5); }
+
+/* the password prompt and an error */
+.access { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s-4); justify-items: start; margin-top: var(--s-7); }
+/* the card is as wide as the column and nothing in it is wider: a long file's name breaks inside
+   its heading instead of carrying the card past the screen */
+.access > * { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+.access__icon { display: inline-grid; place-items: center; width: 48px; height: 48px; border-radius: var(--r-md); background: var(--surface); color: var(--action); }
+.access__icon svg { width: 24px; height: 24px; }
+.access form { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s-4); width: 100%; min-width: 0; }
+.access form > .btn { justify-self: start; }
+/* on a phone the button spans the form, where a thumb reaches it */
+@media (max-width: 639px) { .access form > .btn { width: 100%; justify-self: stretch; } }
+.access p { max-width: 46ch; }
+.error { display: grid; gap: var(--s-4); margin-top: var(--s-7); }
+.error__code { font-family: var(--font-display); font-size: clamp(80px, 16vw, 160px); line-height: 1; letter-spacing: var(--display-tracking); color: color-mix(in oklab, var(--ink) 12%, transparent); }
+
+/* ---------------------------------------------------------------- the pages without JavaScript */
+/* The shell's own pages (shell.go, inside <noscript>) use the kit's form and field rules. Three
+   things the kit leaves open are settled here; none of this applies with JavaScript on, where the
+   noscript element's content is not markup. A page's own title stays its largest heading, a form
+   and the heading after it keep the page's air between them, and a bare checkbox is a control of
+   its own size rather than the kit's full-height input box */
+noscript .tool h2 { margin-top: 0; font-size: var(--t-h3); }
+noscript .tool .t-lead { margin-bottom: var(--s-7); }
+noscript .form { margin-bottom: var(--s-8); }
+noscript .form input[type="checkbox"] { width: var(--s-5); height: var(--s-5); padding: 0; accent-color: var(--action); }
+/* the reason under a refused password is its own line (the kit writes it as an inline span) */
+noscript .field__error { display: block; }
+noscript .tool h1 + .t-lead { margin-top: var(--s-3); }
+noscript .tool .form { margin-top: var(--s-4); }
+/* the page is as tall as its words, and the foot follows them: the React frame pins the foot to the
+   bottom of the first screen, but here that would push the links under a short page's fold */
+noscript .tool { min-height: 0; }
+/* ---------------------------------------------------------------- the front page, as the app it is
+   One screen holding the upload window: the bar above, the page's heading on the container's left
+   line, then the window taking the rest. There is no hero, no explanation, no second list of links
+   and no closing pitch; the bar carries the links, and the window's own bar carries the instance's
+   name and its limit. The screen is exactly the viewport, so nothing scrolls to reach the result. */
+.app { display: block; }
+.app__screen { display: flex; flex-direction: column; box-sizing: border-box; height: 100svh; padding-top: calc(var(--nav) + var(--s-5)); padding-bottom: var(--s-5); }
+.app__wrap { display: flex; flex: 1 1 auto; flex-direction: column; min-height: 0; }
+/* the heading and its one line, on the container's left line */
+.app__head { flex: none; display: grid; gap: var(--s-1); margin-bottom: var(--s-4); }
+.app__title { font-size: var(--t-h3); line-height: 1.1; }
+.app__lead { font-size: var(--t-small); color: var(--muted); }
+/* the limit is the page's own line above: the window's bar does not say it again */
+.app .window__bar > :last-child { display: none; }
+/* the window takes what the heading and the screen's air leave */
+.app__wrap > .window { flex: 1 1 auto; }
+@media (max-width: 639px) {
+  .app__screen { padding-top: calc(var(--nav) + var(--s-3)); padding-bottom: var(--s-3); }
+  .app__head { margin-bottom: var(--s-3); }
+}
