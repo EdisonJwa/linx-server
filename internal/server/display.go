@@ -3,8 +3,6 @@ package server
 import (
 	"encoding/json"
 	"errors"
-	"github.com/andreimarcu/linx-server/internal/markdown"
-	"github.com/andreimarcu/linx-server/internal/web"
 	"html/template"
 	"io"
 	"log"
@@ -16,6 +14,8 @@ import (
 
 	"github.com/andreimarcu/linx-server/backends"
 	"github.com/andreimarcu/linx-server/expiry"
+	"github.com/andreimarcu/linx-server/internal/markdown"
+	"github.com/andreimarcu/linx-server/internal/web"
 	"github.com/dustin/go-humanize"
 )
 
@@ -30,8 +30,8 @@ var errTooLargeToDisplay = errors.New("file is too large to display")
 // reader is closed on every path. An error other than errTooLargeToDisplay
 // means the storage failed, and the page answers 500 rather than a download
 // page that hides the failure.
-func readDisplayContents(fileName string) (contents []byte, err error) {
-	metadata, reader, err := storageBackend.Get(fileName)
+func readDisplayContents(r *http.Request, fileName string, metadata backends.Metadata) (contents []byte, err error) {
+	reader, err := getFileVersion(r.Context(), fileName, metadata)
 	if reader != nil {
 		defer reader.Close()
 	}
@@ -47,14 +47,22 @@ func readDisplayContents(fileName string) (contents []byte, err error) {
 		return nil, errTooLargeToDisplay
 	}
 
-	return io.ReadAll(reader)
+	contents, err = io.ReadAll(io.LimitReader(reader, maxDisplayFileSizeBytes))
+	if err == nil && len(contents) >= maxDisplayFileSizeBytes {
+		return nil, errTooLargeToDisplay
+	}
+	return contents, err
 }
 
 // inlineContents returns the text a file page may show inline, or nil when
 // the file is over the limit. ok is false when the page must stop here: the
 // response is then already written.
-func inlineContents(w http.ResponseWriter, r *http.Request, fileName string) (contents []byte, ok bool) {
-	contents, err := readDisplayContents(fileName)
+func inlineContents(w http.ResponseWriter, r *http.Request, fileName string, metadata backends.Metadata) (contents []byte, ok bool) {
+	contents, err := readDisplayContents(r, fileName, metadata)
+	if errors.Is(err, backends.ErrVersionChanged) || errors.Is(err, backends.NotFoundErr) {
+		notFoundHandler(w, r)
+		return nil, false
+	}
 	if err != nil && !errors.Is(err, errTooLargeToDisplay) {
 		// The storage's own words go to the log, not to the page: they can name
 		// a path or a provider.
@@ -127,7 +135,7 @@ func fileDisplayHandler(w http.ResponseWriter, r *http.Request, fileName string,
 		info.Kind = "pdf"
 
 	} else if extension == "story" {
-		contents, ok := inlineContents(w, r, fileName)
+		contents, ok := inlineContents(w, r, fileName, metadata)
 		if !ok {
 			return
 		}
@@ -140,7 +148,7 @@ func fileDisplayHandler(w http.ResponseWriter, r *http.Request, fileName string,
 		}
 
 	} else if extension == "md" {
-		contents, ok := inlineContents(w, r, fileName)
+		contents, ok := inlineContents(w, r, fileName, metadata)
 		if !ok {
 			return
 		}
@@ -155,7 +163,7 @@ func fileDisplayHandler(w http.ResponseWriter, r *http.Request, fileName string,
 		}
 
 	} else if strings.HasPrefix(metadata.Mimetype, "text/") || supportedBinExtension(extension) {
-		contents, ok := inlineContents(w, r, fileName)
+		contents, ok := inlineContents(w, r, fileName, metadata)
 		if !ok {
 			return
 		}

@@ -32,7 +32,22 @@ func parseFlags() {
 	flag.Visit(func(f *flag.Flag) {
 		setOnCommandLine[f.Name] = true
 	})
-	if err := config.ApplyFile(flag.CommandLine, config.ResolvePath(flags.ConfigFile, os.Args[0]), setOnCommandLine); err != nil {
+	configPath, err := resolveConfigPath(flags.ConfigFile)
+	if err != nil {
 		log.Fatal(err)
 	}
+	if err := config.ApplyFile(flag.CommandLine, configPath, setOnCommandLine); err != nil {
+		log.Fatal(err)
+	}
+}
+
+// resolveConfigPath resolves -config against the running executable's path.
+// os.Args[0] is not enough: it can be a bare command found on PATH or a
+// symlink, so a relative config path would name the wrong directory.
+func resolveConfigPath(configPath string) (string, error) {
+	executablePath, err := os.Executable()
+	if err != nil {
+		return "", fmt.Errorf("could not locate the running executable to resolve -config %q: %w", configPath, err)
+	}
+	return config.ResolvePath(configPath, executablePath), nil
 }

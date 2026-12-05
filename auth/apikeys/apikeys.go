@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -209,6 +210,19 @@ func (a ApiKeysMiddleware) goodAuthorizationHandler(w http.ResponseWriter, r *ht
 }
 
 func (a ApiKeysMiddleware) badAuthorizationHandler(w http.ResponseWriter, r *http.Request) {
+	// A DELETE client that asks for JSON gets a code it can act on. The
+	// non-JSON answer below keeps its status, text and Basic challenge.
+	if r.Method == http.MethodDelete && wantsJSON(r) {
+		w.Header().Set("Content-Type", "application/json; charset=UTF-8")
+		w.Header().Set("Cache-Control", "no-store")
+		w.WriteHeader(http.StatusUnauthorized)
+		_ = json.NewEncoder(w).Encode(map[string]string{
+			"error": "A valid API key is required.",
+			"code":  "api_key_required",
+		})
+		return
+	}
+
 	if a.o.BasicAuth {
 		rs := ""
 		if a.o.SiteName != "" {
@@ -217,6 +231,19 @@ func (a ApiKeysMiddleware) badAuthorizationHandler(w http.ResponseWriter, r *htt
 		w.Header().Set("WWW-Authenticate", `Basic`+rs)
 	}
 	http.Error(w, http.StatusText(http.StatusUnauthorized), http.StatusUnauthorized)
+}
+
+// wantsJSON reports whether the request's Accept header names application/json.
+func wantsJSON(r *http.Request) bool {
+	for _, value := range r.Header.Values("Accept") {
+		for _, part := range strings.Split(value, ",") {
+			mediaType := strings.TrimSpace(strings.SplitN(part, ";", 2)[0])
+			if strings.EqualFold(mediaType, "application/json") {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (a ApiKeysMiddleware) ServeHTTP(w http.ResponseWriter, r *http.Request) {

@@ -232,7 +232,9 @@ func setup() http.Handler {
 	addRoute("GET "+sitePath+"API/", http.HandlerFunc(apiDocHandler))
 	addRoute("GET "+sitePath+"API", http.RedirectHandler(sitePath+"API/", http.StatusMovedPermanently))
 
+	remoteAuthKeys = nil
 	if Config.RemoteUploads {
+		addRoute("POST "+sitePath+"upload/remote", http.HandlerFunc(uploadRemote))
 		addRoute("GET "+sitePath+"upload", http.HandlerFunc(uploadRemote))
 		addRoute("GET "+sitePath+"upload/", http.HandlerFunc(uploadRemote))
 
@@ -394,7 +396,9 @@ func Main(dist fs.FS, identity string) {
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+	shutdownDone := make(chan struct{})
 	go func() {
+		defer close(shutdownDone)
 		<-ctx.Done()
 		// Restore the default handlers so a second signal terminates the
 		// process instead of waiting for the graceful shutdown.
@@ -416,7 +420,9 @@ func Main(dist fs.FS, identity string) {
 		log.Printf("Serving over http, bound on %s", Config.Bind)
 		err = server.ListenAndServe()
 	}
-	if err != nil && err != http.ErrServerClosed {
+	if err == http.ErrServerClosed {
+		<-shutdownDone
+	} else if err != nil {
 		log.Fatal(err)
 	}
 }

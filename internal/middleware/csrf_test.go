@@ -121,11 +121,13 @@ func TestRemoteUploadOriginCheckBranches(t *testing.T) {
 		headers map[string]string
 		want    bool
 	}{
-		{"no browser headers", nil, true},
+		{"no browser headers", nil, false},
+		{"no browser headers with X-Requested-With", map[string]string{"X-Requested-With": "linx"}, true},
 		{"same-origin origin", map[string]string{"Origin": "http://linx.example.org"}, true},
 		{"same-origin referer", map[string]string{"Referer": "http://linx.example.org/"}, true},
 		{"cross-origin origin", map[string]string{"Origin": "http://evil.example"}, false},
 		{"cross-origin referer", map[string]string{"Referer": "http://evil.example/"}, false},
+		{"cross-origin referer with X-Requested-With", map[string]string{"Referer": "http://evil.example/", "X-Requested-With": "linx"}, false},
 		{"cross-site fetch", map[string]string{"Sec-Fetch-Site": "cross-site", "Origin": "http://linx.example.org"}, false},
 		{"same-site fetch", map[string]string{"Sec-Fetch-Site": "same-site", "Origin": "http://linx.example.org"}, false},
 		{"same-origin fetch", map[string]string{"Sec-Fetch-Site": "same-origin", "Origin": "http://linx.example.org"}, true},
@@ -139,6 +141,96 @@ func TestRemoteUploadOriginCheckBranches(t *testing.T) {
 			}
 			if got := RemoteUploadOriginCheck(req, csrfTestSite); got != tc.want {
 				t.Fatalf("remoteUploadOriginCheck = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestHasExplicitHeader(t *testing.T) {
+	headers := []string{"X-Requested-With", "Linx-Api-Key"}
+
+	req := httptest.NewRequest(http.MethodPost, "/upload/remote", nil)
+	if HasExplicitHeader(req, headers) {
+		t.Fatal("a request with no headers reported an explicit header")
+	}
+
+	req.Header.Set("X-Requested-With", "")
+	if HasExplicitHeader(req, headers) {
+		t.Fatal("an empty explicit header was accepted")
+	}
+
+	req.Header.Set("X-Requested-With", "linx")
+	if !HasExplicitHeader(req, headers) {
+		t.Fatal("a non-empty explicit header was not seen")
+	}
+}
+
+func TestIsCrossSiteRequest(t *testing.T) {
+	cases := []struct {
+		name    string
+		headers map[string]string
+		want    bool
+	}{
+		{"nothing said", nil, false},
+		{"same-origin origin", map[string]string{"Origin": "http://linx.example.org"}, false},
+		{"cross-origin origin", map[string]string{"Origin": "http://evil.example"}, true},
+		{"same-origin referer", map[string]string{"Referer": "http://linx.example.org/upload"}, false},
+		{"cross-origin referer", map[string]string{"Referer": "http://evil.example/upload"}, true},
+		{"cross-site fetch", map[string]string{"Sec-Fetch-Site": "cross-site"}, true},
+		{"same-site fetch", map[string]string{"Sec-Fetch-Site": "same-site"}, true},
+		{"same-origin origin with cross-site fetch", map[string]string{
+			"Origin":         "http://linx.example.org",
+			"Sec-Fetch-Site": "cross-site",
+		}, true},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, "/upload/remote", nil)
+			for k, v := range tc.headers {
+				req.Header.Set(k, v)
+			}
+			if got := IsCrossSiteRequest(req, csrfTestSite); got != tc.want {
+				t.Fatalf("isCrossSiteRequest = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestRemoteUploadRequestCheckExplicitHeaders(t *testing.T) {
+	explicit := []string{"X-Requested-With", "Linx-Api-Key"}
+
+	cases := []struct {
+		name    string
+		headers map[string]string
+		want    bool
+	}{
+		{"no proof at all", nil, false},
+		{"an explicit header only", map[string]string{"X-Requested-With": "linx"}, true},
+		{"a credential header only", map[string]string{"Linx-Api-Key": "key"}, true},
+		{"same-origin browser evidence", map[string]string{"Origin": "http://linx.example.org"}, true},
+		{"cross-origin origin with explicit header", map[string]string{
+			"Origin":           "http://evil.example",
+			"X-Requested-With": "linx",
+		}, false},
+		{"cross-origin referer with explicit header", map[string]string{
+			"Referer":          "http://evil.example/page",
+			"X-Requested-With": "linx",
+		}, false},
+		{"cross-site fetch with explicit header", map[string]string{
+			"Sec-Fetch-Site":   "cross-site",
+			"X-Requested-With": "linx",
+		}, false},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, "/upload/remote", nil)
+			for k, v := range tc.headers {
+				req.Header.Set(k, v)
+			}
+			if got := RemoteUploadRequestCheck(req, csrfTestSite, explicit); got != tc.want {
+				t.Fatalf("remoteUploadRequestCheck = %v, want %v", got, tc.want)
 			}
 		})
 	}

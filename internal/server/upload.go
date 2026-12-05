@@ -2,10 +2,13 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"math"
+	"mime"
 	"mime/multipart"
 	"net/http"
 	"path"
@@ -22,6 +25,11 @@ import (
 	"github.com/gabriel-vasile/mimetype"
 )
 
+const (
+	maxPasteSize     = 8 << 20
+	uploadFormMargin = 1 << 20
+)
+
 var FileTooLargeError = errors.New("File too large.")
 var fileBlacklist = map[string]bool{
 	"favicon.ico":     true,
@@ -34,6 +42,7 @@ var fileBlacklist = map[string]bool{
 
 // Describes metadata directly from the user request
 type UploadRequest struct {
+	ctx            context.Context
 	src            io.Reader
 	size           int64
 	filename       string
@@ -60,52 +69,52 @@ func uploadPostHandler(w http.ResponseWriter, r *http.Request) {
 	// on every read, so a slow but steady upload is not cut.
 	boundUploadBody(w, r)
 
-	// Bound the request body before any form parsing: without this the
-	// multipart parser drains and spools an arbitrarily large body before
-	// processUpload can compare its size with Config.MaxSize. The margin
-	// leaves room for the non-file form fields.
-	r.Body = http.MaxBytesReader(w, r.Body, Config.MaxSize+1<<20)
-	// FastCGI does not remove the multipart spool the way http.Server does
-	// in finishRequest. Anything over the memory limit would otherwise stay
-	// in the temp directory for the life of the process.
+	// FastCGI does not remove multipart spool files at the end of a request.
 	defer func() {
 		if r.MultipartForm != nil {
 			r.MultipartForm.RemoveAll()
 		}
 	}()
 
-	upReq := UploadRequest{}
+	contentType, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	multipartForm := contentType == "multipart/form-data"
+	pasteLimit := min(int64(maxPasteSize), max(0, Config.MaxSize))
+	// URL-encoded content can take three wire bytes per decoded byte. Multipart
+	// file uploads can use the full file limit, with only a small memory budget
+	// for the multipart parser before file parts spill to disk.
+	var formErr error
+	if multipartForm {
+		bodyLimit := min(Config.MaxSize, math.MaxInt64-uploadFormMargin) + uploadFormMargin
+		r.Body = http.MaxBytesReader(w, r.Body, bodyLimit)
+		formErr = r.ParseMultipartForm(uploadFormMargin)
+	} else {
+		r.Body = http.MaxBytesReader(w, r.Body, 3*pasteLimit+uploadFormMargin)
+		formErr = r.ParseForm()
+	}
+	if formErr != nil {
+		var maxBytesErr *http.MaxBytesError
+		switch {
+		case isRequestTimeout(formErr):
+			requestTimeoutHandler(w, r, RespAUTO)
+		case errors.As(formErr, &maxBytesErr), errors.Is(formErr, multipart.ErrMessageTooLarge):
+			badRequestHandler(w, r, RespAUTO, FileTooLargeError.Error())
+		default:
+			badRequestHandler(w, r, RespAUTO, "Could not read upload form.")
+		}
+		return
+	}
+
+	upReq := UploadRequest{ctx: r.Context()}
 	uploadHeaderProcess(r, &upReq)
 
-	contentType := r.Header.Get("Content-Type")
-
-	// A multipart body carries an upload in its "file" part. One without that
-	// part is a paste sent as multipart (curl -F content=...): its text is the
-	// "content" part, a field or a file part, read below like any other paste.
+	// A multipart body can carry a file or a paste in its content part.
 	var file multipart.File
 	var fileHeader *multipart.FileHeader
-	if strings.HasPrefix(contentType, "multipart/form-data") {
-		f, header, err := r.FormFile("file")
-		switch {
-		case err == nil:
-			file, fileHeader = f, header
-		case errors.Is(err, http.ErrMissingFile):
-			// Not a file upload; the paste fields are read below.
-		default:
-			if isRequestTimeout(err) {
-				requestTimeoutHandler(w, r, RespAUTO)
-				return
-			}
-			var maxBytesErr *http.MaxBytesError
-			if errors.As(err, &maxBytesErr) {
-				if strings.EqualFold("application/json", r.Header.Get("Accept")) {
-					badRequestHandler(w, r, RespJSON, FileTooLargeError.Error())
-				} else {
-					badRequestHandler(w, r, RespHTML, FileTooLargeError.Error())
-				}
-				return
-			}
-			oopsHandler(w, r, RespHTML, "Could not upload file.")
+	if multipartForm {
+		var err error
+		file, fileHeader, err = r.FormFile("file")
+		if err != nil && !errors.Is(err, http.ErrMissingFile) {
+			oopsHandler(w, r, RespAUTO, "Could not read uploaded file.")
 			return
 		}
 	}
@@ -120,14 +129,18 @@ func uploadPostHandler(w http.ResponseWriter, r *http.Request) {
 		content := r.PostFormValue("content")
 		if content == "" {
 			var err error
-			if content, err = multipartPasteContent(r); err != nil {
+			if content, err = multipartPasteContent(r, pasteLimit); err != nil {
 				if errors.Is(err, FileTooLargeError) {
 					badRequestHandler(w, r, RespAUTO, err.Error())
 				} else {
-					oopsHandler(w, r, RespHTML, "Could not upload file.")
+					oopsHandler(w, r, RespAUTO, "Could not read pasted text.")
 				}
 				return
 			}
+		}
+		if int64(len(content)) > pasteLimit {
+			badRequestHandler(w, r, RespAUTO, FileTooLargeError.Error())
+			return
 		}
 		if content == "" {
 			badRequestHandler(w, r, RespAUTO, "Empty file")
@@ -189,7 +202,7 @@ func uploadPostHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 func uploadPutHandler(w http.ResponseWriter, r *http.Request) {
-	upReq := UploadRequest{}
+	upReq := UploadRequest{ctx: r.Context()}
 	uploadHeaderProcess(r, &upReq)
 
 	defer r.Body.Close()
@@ -233,9 +246,9 @@ func uploadPutHandler(w http.ResponseWriter, r *http.Request) {
 
 // multipartPasteContent returns the text of a paste that a multipart body
 // carries as a file part named "content" (curl -F content=@notes.txt does
-// that), or "" when there is none. A part over the upload limit is reported
-// as FileTooLargeError rather than cut short.
-func multipartPasteContent(r *http.Request) (string, error) {
+// that), or "" when there is none. A part over the paste limit returns
+// FileTooLargeError.
+func multipartPasteContent(r *http.Request, pasteLimit int64) (string, error) {
 	if r.MultipartForm == nil || len(r.MultipartForm.File["content"]) == 0 {
 		return "", nil
 	}
@@ -246,11 +259,11 @@ func multipartPasteContent(r *http.Request) (string, error) {
 	}
 	defer part.Close()
 
-	data, err := io.ReadAll(io.LimitReader(part, Config.MaxSize+1))
+	data, err := io.ReadAll(io.LimitReader(part, pasteLimit+1))
 	if err != nil {
 		return "", err
 	}
-	if int64(len(data)) > Config.MaxSize {
+	if int64(len(data)) > pasteLimit {
 		return "", FileTooLargeError
 	}
 
@@ -274,6 +287,9 @@ func processUpload(upReq UploadRequest) (upload Upload, err error) {
 	if upReq.size > Config.MaxSize {
 		return upload, FileTooLargeError
 	}
+	if err := validateUserKeys(upReq.deleteKey, upReq.accessKey); err != nil {
+		return upload, err
+	}
 
 	// Determine the appropriate filename
 	barename, extension := barePlusExt(upReq.filename)
@@ -289,7 +305,14 @@ func processUpload(upReq UploadRequest) (upload Upload, err error) {
 	if len(extension) == 0 {
 		// Pull the first 512 bytes off for use in MIME detection
 		header = make([]byte, 512)
-		n, _ := upReq.src.Read(header)
+		n, readErr := io.ReadFull(upReq.src, header)
+		var maxBytesErr *http.MaxBytesError
+		if errors.As(readErr, &maxBytesErr) {
+			return upload, FileTooLargeError
+		}
+		if readErr != nil && !errors.Is(readErr, io.EOF) && !errors.Is(readErr, io.ErrUnexpectedEOF) {
+			return upload, readErr
+		}
 		if n == 0 {
 			return upload, backends.FileEmptyError
 		}
@@ -307,9 +330,30 @@ func processUpload(upReq UploadRequest) (upload Upload, err error) {
 	upload.Filename = strings.Join([]string{barename, extension}, ".")
 	upload.Filename = strings.Replace(upload.Filename, " ", "", -1)
 
-	// Serialize the existence check, the delete-key authorization and the
-	// storage write for this filename, so two concurrent uploads of the same
-	// new name cannot both pass the check and then overwrite each other.
+	ctx := upReq.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	src := upReq.src
+	if len(header) > 0 {
+		src = io.MultiReader(bytes.NewReader(header), src)
+	}
+
+	var staged backends.StagedUpload
+	if backend, ok := storageBackend.(backends.StagingBackend); ok {
+		staged, err = backend.Stage(ctx, src, upReq.accessKey != "")
+		if err != nil {
+			var maxBytesErr *http.MaxBytesError
+			if errors.As(err, &maxBytesErr) {
+				return upload, FileTooLargeError
+			}
+			return upload, err
+		}
+		defer staged.Close()
+	}
+
+	// Serialize the name choice, delete-key authorization, and publication.
+	// Both built-in backends have already read the request body at this point.
 	unlock := uploadNameLocks.lock(upload.Filename)
 	defer func() { unlock() }()
 
@@ -371,7 +415,7 @@ func processUpload(upReq UploadRequest) (upload Upload, err error) {
 	if fileBlacklist[strings.ToLower(upload.Filename)] {
 		return upload, errors.New("Prohibited filename")
 	}
-	if err := validateUserKeys(upReq.deleteKey, upReq.accessKey); err != nil {
+	if err := ctx.Err(); err != nil {
 		return upload, err
 	}
 
@@ -387,12 +431,12 @@ func processUpload(upReq UploadRequest) (upload Upload, err error) {
 		upReq.deleteKey = generateDeleteKey()
 	}
 
-	upload.Metadata, err = storageBackend.Put(upload.Filename, io.MultiReader(bytes.NewReader(header), upReq.src), fileExpiry, upReq.deleteKey, upReq.accessKey)
-	if err != nil {
-		return upload, err
+	if staged != nil {
+		upload.Metadata, err = staged.Commit(ctx, upload.Filename, fileExpiry, upReq.deleteKey, upReq.accessKey)
+	} else {
+		upload.Metadata, err = storageBackend.Put(upload.Filename, src, fileExpiry, upReq.deleteKey, upReq.accessKey)
 	}
-
-	return
+	return upload, err
 }
 
 // writeUploadJSON sends the upload result. The body contains the delete key and

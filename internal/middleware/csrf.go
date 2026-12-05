@@ -39,17 +39,74 @@ func StrictReferrerCheck(r *http.Request, prefix string, whitelistHeaders []stri
 	return SameOrigin(u, p)
 }
 
-// RemoteUploadOriginCheck is StrictReferrerCheck for the state-changing GET
-// remote-upload route: requests carrying neither Origin nor Referer (curl,
-// scripts) are allowed, while browser requests must come from this site.
-func RemoteUploadOriginCheck(r *http.Request, prefix string) bool {
+// HasExplicitHeader reports whether r carries one of headers with a non-empty
+// value. A browser does not attach a custom header to a cross-site form or
+// image, so its presence shows that a script or a fetch() sent the request.
+func HasExplicitHeader(r *http.Request, headers []string) bool {
+	for _, header := range headers {
+		if r.Header.Get(header) != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// IsCrossSiteRequest reports whether the request itself says it came from
+// another site. A request with no Sec-Fetch-Site, Origin or Referer says
+// nothing and is not reported as cross-site; RemoteUploadRequestCheck decides
+// whether it carries enough explicit proof instead.
+func IsCrossSiteRequest(r *http.Request, prefix string) bool {
+	if fromOtherSite(r) {
+		return true
+	}
+
+	p, _ := url.Parse(prefix)
+
+	// Origin is the browser's own statement and wins over Referer, exactly as
+	// it does in StrictReferrerCheck.
+	if origin := r.Header.Get("Origin"); origin != "" {
+		u, _ := url.Parse(origin)
+		return !SameOrigin(u, p)
+	}
+	if referer := r.Header.Get("Referer"); referer != "" {
+		u, _ := url.Parse(referer)
+		return !SameOrigin(u, p)
+	}
+	return false
+}
+
+// RemoteUploadRequestCheck is the browser side of the remote-upload routes.
+// Sec-Fetch-Site and a stated Origin or Referer must name this site. A
+// request that carries none of those headers is a script or a command line
+// client, and must then send one of explicitHeaders: a cross-site form cannot
+// set one, so an attacker's page cannot start an upload with the visitor's
+// ambient credentials. Unlike StrictReferrerCheck, an explicit header does not
+// excuse a browser header that names another site.
+func RemoteUploadRequestCheck(r *http.Request, prefix string, explicitHeaders []string) bool {
 	if fromOtherSite(r) {
 		return false
 	}
-	if r.Header.Get("Origin") == "" && r.Header.Get("Referer") == "" {
-		return true
+
+	p, _ := url.Parse(prefix)
+
+	if origin := r.Header.Get("Origin"); origin != "" {
+		u, _ := url.Parse(origin)
+		return SameOrigin(u, p)
 	}
-	return StrictReferrerCheck(r, prefix, nil)
+	if referer := r.Header.Get("Referer"); referer != "" {
+		u, _ := url.Parse(referer)
+		return SameOrigin(u, p)
+	}
+
+	return HasExplicitHeader(r, explicitHeaders)
+}
+
+// RemoteUploadOriginCheck is RemoteUploadRequestCheck for the legacy remote
+// upload GET: a request that carries no browser header must send
+// X-Requested-With, so a page on another site cannot make a visitor's browser
+// start an upload here.
+func RemoteUploadOriginCheck(r *http.Request, prefix string) bool {
+	return RemoteUploadRequestCheck(r, prefix, []string{"X-Requested-With"})
 }
 
 // fromOtherSite reports what a browser states in Sec-Fetch-Site. A request a

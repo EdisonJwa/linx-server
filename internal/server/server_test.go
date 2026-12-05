@@ -468,8 +468,9 @@ func TestPostJSONUpload(t *testing.T) {
 }
 
 func TestPostJSONUploadMaxExpiry(t *testing.T) {
-	mux := setup()
+	setupTestConfig(t)
 	Config.MaxExpiry = 300
+	mux := setup()
 
 	// include 0 to test edge case
 	// https://github.com/andreimarcu/linx-server/issues/111
@@ -497,7 +498,10 @@ func TestPostJSONUploadMaxExpiry(t *testing.T) {
 			t.Fatal(err)
 		}
 
+		maxExpiry := time.Duration(Config.MaxExpiry) * time.Second
+		minExpected := time.Now().Add(maxExpiry).Unix()
 		mux.ServeHTTP(w, req)
+		maxExpected := time.Now().Add(maxExpiry).Unix()
 
 		if w.Code != 200 {
 			t.Log(w.Body.String())
@@ -515,9 +519,8 @@ func TestPostJSONUploadMaxExpiry(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		expected := time.Now().Add(time.Duration(Config.MaxExpiry) * time.Second).Unix()
-		if myExp != expected {
-			t.Fatalf("File expiry is not %d but %s", expected, myjson.Expiry)
+		if myExp < minExpected || myExp > maxExpected {
+			t.Fatalf("File expiry is %d, want between %d and %d", myExp, minExpected, maxExpected)
 		}
 	}
 

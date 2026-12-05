@@ -3,10 +3,13 @@ package server
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
@@ -22,6 +25,67 @@ func TestParseExpiryDoesNotOverflow(t *testing.T) {
 	}
 	if got != expirySeconds(maxExpirySeconds) {
 		t.Fatalf("parseExpiry(10000000000) = %s, want the largest duration that fits", got)
+	}
+}
+
+func TestInFlightReplacementKeepsOldFileReadable(t *testing.T) {
+	setupTestConfig(t)
+	mux := setup()
+	const name = "staged.txt"
+	serveUpload(t, name, "old content", "")
+
+	body, input := io.Pipe()
+	defer body.Close()
+	defer input.Close()
+	uploadDone := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		uploadDone <- routeRequest(mux, http.MethodPut, "/upload/"+name, body, map[string]string{"Linx-Delete-Key": "delete-key"})
+	}()
+	if _, err := io.WriteString(input, "replacement"); err != nil {
+		t.Fatal(err)
+	}
+
+	downloadDone := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		downloadDone <- doServeRequest(mux, "/"+Config.SelifPath+name, nil)
+	}()
+	var download *httptest.ResponseRecorder
+	select {
+	case download = <-downloadDone:
+	case <-time.After(3 * time.Second):
+		t.Error("download waited for the upload body")
+	}
+
+	input.Close()
+	upload := <-uploadDone
+	if download == nil {
+		<-downloadDone
+	} else if download.Code != http.StatusOK || download.Body.String() != "old content" {
+		t.Errorf("download during upload = %d %q", download.Code, download.Body.String())
+	}
+	if upload.Code != http.StatusOK {
+		t.Fatalf("replacement = %d %q", upload.Code, upload.Body.String())
+	}
+}
+
+func TestPasteLimitIsSeparateFromFileLimit(t *testing.T) {
+	setupTestConfig(t)
+	Config.MaxSize = 2 * maxPasteSize
+	mux := setup()
+
+	content := strings.Repeat("a", maxPasteSize+1)
+	form := url.Values{"content": {content}}
+	w := routeRequest(mux, http.MethodPost, "/upload", strings.NewReader(form.Encode()), map[string]string{
+		"Content-Type":     "application/x-www-form-urlencoded",
+		"Accept":           "application/json",
+		"X-Requested-With": "test",
+	})
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), FileTooLargeError.Error()) {
+		t.Fatalf("oversized paste = %d, body %q", w.Code, w.Body.String())
+	}
+	w = routeRequest(mux, http.MethodPut, "/upload/notes.txt", strings.NewReader(content), nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("regular file = %d, body %q", w.Code, w.Body.String())
 	}
 }
 

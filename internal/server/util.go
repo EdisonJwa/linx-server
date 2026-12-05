@@ -32,7 +32,7 @@ var extensionToHl = map[string]string{
 	"clj":         "clojure",
 	"cmake":       "cmake",
 	"coffee":      "coffee",
-	"cpp":         "c_cpp",
+	"cpp":         "cpp",
 	"cs":          "csharp",
 	"css":         "css",
 	"d":           "d",

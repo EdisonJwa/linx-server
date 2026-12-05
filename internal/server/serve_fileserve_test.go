@@ -51,6 +51,21 @@ func (b *serveFileBackend) ServeFile(key string, w http.ResponseWriter, r *http.
 
 func (b *serveFileBackend) Size(key string) (int64, error) { return b.meta.Size, nil }
 
+func TestDirectRouteAttachesCharsetQualifiedHTML(t *testing.T) {
+	serveTestConfig(t)
+	mux := setup()
+	const name = "document.html"
+	serveUpload(t, name, "<!DOCTYPE html><html><p>Review fixture</p></html>", "")
+
+	w := doServeRequest(mux, "/"+Config.SelifPath+name, nil)
+	if w.Code != http.StatusOK || w.Header().Get("Content-Disposition") != "attachment" {
+		t.Fatalf("HTML response = %d with disposition %q", w.Code, w.Header().Get("Content-Disposition"))
+	}
+	if contentType := w.Header().Get("Content-Type"); !strings.HasPrefix(contentType, "text/html;") {
+		t.Fatalf("Content-Type = %q, want HTML with parameters", contentType)
+	}
+}
+
 func TestDirectRouteBackendErrorIsA500(t *testing.T) {
 	serveTestConfig(t)
 	mux := setup()

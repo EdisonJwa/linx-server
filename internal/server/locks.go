@@ -1,30 +1,43 @@
 package server
 
-import (
-	"hash/fnv"
-	"sync"
-)
+import "sync"
 
-// uploadLockStripes is the number of mutexes used to serialize uploads by
-// filename. Distinct names that hash to the same stripe are serialized too,
-// which is harmless.
-const uploadLockStripes = 256
+type uploadNameLock struct {
+	mu   sync.Mutex
+	refs int
+}
 
-// uploadNameLockSet is a striped keyed lock. It serializes processUpload's
-// existence check, delete-key authorization and storage write for a filename
-// so two concurrent uploads of the same new name cannot both pass the check
-// and overwrite each other.
+// uploadNameLockSet serializes mutations of one filename. Entries are kept
+// only while held or waited on, so unrelated filenames never share the lock.
 type uploadNameLockSet struct {
-	stripes [uploadLockStripes]sync.Mutex
+	mu    sync.Mutex
+	locks map[string]*uploadNameLock
 }
 
 var uploadNameLocks uploadNameLockSet
 
 // lock acquires the lock for name and returns the function that releases it.
 func (l *uploadNameLockSet) lock(name string) func() {
-	h := fnv.New32a()
-	_, _ = h.Write([]byte(name))
-	m := &l.stripes[h.Sum32()%uint32(len(l.stripes))]
-	m.Lock()
-	return m.Unlock
+	l.mu.Lock()
+	if l.locks == nil {
+		l.locks = make(map[string]*uploadNameLock)
+	}
+	entry := l.locks[name]
+	if entry == nil {
+		entry = &uploadNameLock{}
+		l.locks[name] = entry
+	}
+	entry.refs++
+	l.mu.Unlock()
+
+	entry.mu.Lock()
+	return func() {
+		entry.mu.Unlock()
+		l.mu.Lock()
+		entry.refs--
+		if entry.refs == 0 {
+			delete(l.locks, name)
+		}
+		l.mu.Unlock()
+	}
 }

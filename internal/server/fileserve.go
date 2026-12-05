@@ -1,9 +1,12 @@
 package server
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log"
+	"mime"
 	"net/http"
 	"net/url"
 	"os"
@@ -13,6 +16,7 @@ import (
 	"time"
 
 	"github.com/andreimarcu/linx-server/backends"
+	"github.com/andreimarcu/linx-server/backends/localfs"
 	"github.com/andreimarcu/linx-server/expiry"
 	"github.com/andreimarcu/linx-server/helpers"
 	"github.com/andreimarcu/linx-server/internal/middleware"
@@ -64,8 +68,27 @@ func (w *writeTrackingResponseWriter) Unwrap() http.ResponseWriter {
 func fileServeHandler(w http.ResponseWriter, r *http.Request) {
 	fileName := r.PathValue("name")
 
-	metadata, err := checkFile(fileName)
-	if err == backends.NotFoundErr {
+	var metadata backends.Metadata
+	var localFile *os.File
+	var modTime time.Time
+	var err error
+	if backend, ok := storageBackend.(localfs.LocalfsBackend); ok && r.Method != http.MethodHead {
+		// Local storage can open the bytes and load their policy in one call.
+		// Keep that descriptor through authorization and serving the response.
+		metadata, localFile, modTime, err = backend.OpenFile(fileName)
+		if err == nil && expiry.IsTsExpired(metadata.Expiry) {
+			localFile.Close()
+			_, _ = checkFile(fileName)
+			notFoundHandler(w, r)
+			return
+		}
+		if localFile != nil {
+			defer localFile.Close()
+		}
+	} else {
+		metadata, err = checkFile(fileName)
+	}
+	if errors.Is(err, backends.NotFoundErr) {
 		notFoundHandler(w, r)
 		return
 	} else if err != nil {
@@ -73,6 +96,9 @@ func fileServeHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if metadata.AccessKey != "" {
+		w.Header().Set("Cache-Control", "private, no-store")
+	}
 	if src, err := checkAccessKey(r, &metadata); err != nil {
 		// remove invalid cookie
 		if src == accessKeySourceCookie {
@@ -99,22 +125,34 @@ func fileServeHandler(w http.ResponseWriter, r *http.Request) {
 	// phish and it can start a same-origin GET. Attachment keeps the browser
 	// from rendering it. SVG stays inline so a preview can show it; its
 	// scripts and forms are refused by the file policy.
-	if metadata.Mimetype == "text/html" || metadata.Mimetype == "application/xhtml+xml" {
+	mediaType, _, _ := mime.ParseMediaType(metadata.Mimetype)
+	if mediaType == "text/html" || mediaType == "application/xhtml+xml" {
 		w.Header().Set("Content-Disposition", "attachment")
 	}
 
 	w.Header().Set("Content-Type", metadata.Mimetype)
 	w.Header().Set("Content-Length", strconv.FormatInt(metadata.Size, 10))
 	w.Header().Set("Etag", fmt.Sprintf("\"%s\"", metadata.Sha256sum))
-	w.Header().Set("Cache-Control", "public, no-cache")
+	if metadata.AccessKey == "" {
+		w.Header().Set("Cache-Control", "public, no-cache")
+	}
 
 	if done := checkETagPreconditions(w, r); done {
 		return
 	}
 
-	if r.Method != "HEAD" {
+	if r.Method != http.MethodHead {
 		tracked := &writeTrackingResponseWriter{ResponseWriter: w}
-		if err := storageBackend.ServeFile(fileName, tracked, r); err != nil {
+		if localFile != nil {
+			http.ServeContent(tracked, r, fileName, modTime, localFile)
+			return
+		}
+		if backend, ok := storageBackend.(backends.VersionedBackend); ok {
+			err = backend.ServeVersion(fileName, metadata, tracked, r)
+		} else {
+			err = storageBackend.ServeFile(fileName, tracked, r)
+		}
+		if err != nil {
 			if tracked.wroteHeader {
 				// The response is already on the wire; nothing sane can be
 				// appended to it.
@@ -127,7 +165,7 @@ func fileServeHandler(w http.ResponseWriter, r *http.Request) {
 				w.Header().Del(header)
 			}
 
-			if err == backends.NotFoundErr {
+			if errors.Is(err, backends.NotFoundErr) || errors.Is(err, backends.ErrVersionChanged) {
 				notFoundHandler(w, r)
 				return
 			}
@@ -209,23 +247,48 @@ func validETag(s string) bool {
 	return len(s) >= 2 && s[0] == '"' && s[len(s)-1] == '"'
 }
 
-func checkFile(filename string) (metadata backends.Metadata, err error) {
-	// Same lock as an upload of this name. A GET that sees an expired record
-	// must not delete the file after an authorized replacement has stored new
-	// bytes under it.
+func checkFile(filename string) (backends.Metadata, error) {
+	metadata, err := storageBackend.Head(filename)
+	if err != nil || !expiry.IsTsExpired(metadata.Expiry) {
+		return metadata, err
+	}
+
+	// Only expiry deletion needs the writer's lock. Re-read the record after
+	// acquiring it so an upload that completed in between keeps its new file.
 	unlock := uploadNameLocks.lock(filename)
 	defer unlock()
 
-	metadata, err = storageBackend.Head(filename)
-	if err != nil {
-		return
+	head := storageBackend.Head
+	remove := storageBackend.Delete
+	if backend, ok := storageBackend.(localfs.LocalfsBackend); ok {
+		release, err := backend.LockKey(filename)
+		if err != nil {
+			return metadata, err
+		}
+		defer release()
+		head = backend.HeadLocked
+		remove = backend.DeleteLocked
 	}
 
-	if expiry.IsTsExpired(metadata.Expiry) {
-		storageBackend.Delete(filename)
-		err = backends.NotFoundErr
-		return
+	metadata, err = head(filename)
+	if err != nil || !expiry.IsTsExpired(metadata.Expiry) {
+		return metadata, err
+	}
+	if err := remove(filename); err != nil && !errors.Is(err, backends.NotFoundErr) {
+		log.Printf("delete expired file %s: %v", filename, err)
+	}
+	return metadata, backends.NotFoundErr
+}
+
+func getFileVersion(ctx context.Context, name string, expected backends.Metadata) (io.ReadCloser, error) {
+	if backend, ok := storageBackend.(backends.VersionedBackend); ok {
+		return backend.GetVersion(ctx, name, expected)
 	}
 
-	return
+	metadata, reader, err := storageBackend.Get(name)
+	if err == nil && reader != nil && (metadata.AccessKey != expected.AccessKey || metadata.Sha256sum != expected.Sha256sum || metadata.Size != expected.Size) {
+		reader.Close()
+		return nil, backends.ErrVersionChanged
+	}
+	return reader, err
 }

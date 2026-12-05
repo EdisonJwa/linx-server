@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -41,6 +42,36 @@ func findCookie(cookies []*http.Cookie, name string) *http.Cookie {
 	return nil
 }
 
+func TestProtectedPasswordCookieRoundTrip(t *testing.T) {
+	serveTestConfig(t)
+	mux := setup()
+	const name = "private.txt"
+	const password = "räksmörgås;\"\\"
+	const content = "Protected review fixture"
+	serveUpload(t, name, content, password)
+
+	form := url.Values{accessKeyParamName: {password}}
+	req := httptest.NewRequest(http.MethodPost, "/"+name, strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, req)
+	if w.Code != http.StatusOK || w.Header().Get("Cache-Control") != "private, no-store" {
+		t.Fatalf("unlock = %d, Cache-Control %q", w.Code, w.Header().Get("Cache-Control"))
+	}
+
+	directPath := "/" + Config.SelifPath + name
+	for _, cookie := range w.Result().Cookies() {
+		if cookie.Path == directPath {
+			download := doAccessKeyRequest(t, mux, directPath, nil, []*http.Cookie{cookie}, false)
+			if download.Code != http.StatusOK || download.Body.String() != content || download.Header().Get("Cache-Control") != "private, no-store" {
+				t.Fatalf("protected download = %d, Cache-Control %q, body %q", download.Code, download.Header().Get("Cache-Control"), download.Body.String())
+			}
+			return
+		}
+	}
+	t.Fatal("unlock did not issue a cookie for the direct download")
+}
+
 func TestAccessKeyCookieFlags(t *testing.T) {
 	serveTestConfig(t)
 	mux := setup()
@@ -74,8 +105,8 @@ func TestAccessKeyCookieFlags(t *testing.T) {
 				if cookie.Name != accessKeyHeaderName {
 					t.Fatalf("unexpected cookie %q", cookie.Name)
 				}
-				if cookie.Value != "k1" {
-					t.Fatalf("cookie value = %q, want the access key", cookie.Value)
+				if cookie.Value != accessCookieValue("k1") {
+					t.Fatalf("cookie value = %q, want the encoded access key", cookie.Value)
 				}
 				if !cookie.HttpOnly {
 					t.Fatal("access-key cookie is not HttpOnly")

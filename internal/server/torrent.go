@@ -177,14 +177,16 @@ func fileTorrentHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	generate := func() ([]byte, error) {
-		_, f, err := storageBackend.Get(fileName)
+		f, err := getFileVersion(r.Context(), fileName, metadata)
+		if f != nil {
+			defer f.Close()
+		}
 		if err != nil {
 			return nil, err
 		}
 		if f == nil {
 			return nil, errTorrentSourceMissing
 		}
-		defer f.Close()
 
 		data, err := createTorrent(fileName, f, r)
 		if err != nil {
@@ -204,10 +206,10 @@ func fileTorrentHandler(w http.ResponseWriter, r *http.Request) {
 		encoded, err = cachedTorrent(key, generate)
 	}
 	switch {
-	case err == backends.NotFoundErr:
+	case errors.Is(err, backends.NotFoundErr), errors.Is(err, backends.ErrVersionChanged):
 		notFoundHandler(w, r)
 		return
-	case err == backends.BadMetadata:
+	case errors.Is(err, backends.BadMetadata):
 		oopsHandler(w, r, RespAUTO, "Corrupt metadata.")
 		return
 	case errors.Is(err, errTorrentSourceMissing):

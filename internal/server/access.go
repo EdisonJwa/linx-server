@@ -1,9 +1,10 @@
 package server
 
 import (
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"github.com/andreimarcu/linx-server/internal/web"
 	"log"
 	"net/http"
 	"net/url"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/andreimarcu/linx-server/backends"
+	"github.com/andreimarcu/linx-server/internal/web"
 )
 
 type accessKeySource int
@@ -37,42 +39,57 @@ var (
 	cliUserAgentRe = regexp.MustCompile("(?i)(lib)?curl|wget")
 )
 
+// A fixed-size credential fits in a cookie regardless of the password's
+// characters or length. Legacy raw cookies remain valid until they expire.
+func accessCookieValue(key string) string {
+	if key == "" {
+		return ""
+	}
+	digest := sha256.Sum256([]byte(key))
+	return "v1." + base64.RawURLEncoding.EncodeToString(digest[:])
+}
+
 func checkAccessKey(r *http.Request, metadata *backends.Metadata) (accessKeySource, error) {
 	key := metadata.AccessKey
 	if key == "" {
 		return accessKeySourceNone, nil
 	}
 
-	// The first source that is present decides: a key that is there and wrong
-	// is a refused key, not the absence of one.
-	cookieKey, err := r.Cookie(accessKeyHeaderName)
-	if err == nil {
-		if keysMatch(cookieKey.Value, key) {
+	// The first source that is present decides. Accept raw cookies issued by
+	// earlier releases alongside the encoding for arbitrary passwords.
+	if cookie, err := r.Cookie(accessKeyHeaderName); err == nil {
+		if keysMatch(cookie.Value, accessCookieValue(key)) || keysMatch(cookie.Value, key) {
 			return accessKeySourceCookie, nil
 		}
 		return accessKeySourceCookie, errInvalidAccessKey
 	}
 
-	headerKey := r.Header.Get(accessKeyHeaderName)
-	if headerKey != "" {
+	if headerKey := r.Header.Get(accessKeyHeaderName); headerKey != "" {
 		if keysMatch(headerKey, key) {
 			return accessKeySourceHeader, nil
 		}
 		return accessKeySourceHeader, errInvalidAccessKey
 	}
 
-	formKey := r.PostFormValue(accessKeyParamName)
-	if formKey != "" {
-		if keysMatch(formKey, key) {
+	return accessKeySourceNone, errInvalidAccessKey
+}
+
+func checkPageAccessKey(w http.ResponseWriter, r *http.Request, metadata *backends.Metadata) (accessKeySource, error) {
+	source, err := checkAccessKey(r, metadata)
+	if err == nil || source != accessKeySourceNone || r.Method != http.MethodPost {
+		return source, err
+	}
+
+	// Only the unlock POST reads a form. PostFormValue excludes query keys.
+	boundUploadBody(w, r)
+	r.Body = http.MaxBytesReader(w, r.Body, maxAccessKeyBody)
+	if key := r.PostFormValue(accessKeyParamName); key != "" {
+		if keysMatch(key, metadata.AccessKey) {
 			return accessKeySourceForm, nil
 		}
 		return accessKeySourceForm, errInvalidAccessKey
 	}
-
-	// A key in the query string is the request line: browser history and any
-	// proxy that logs it keep the password. Cookie, header and form body are
-	// the channels that carry it.
-	return accessKeySourceNone, errInvalidAccessKey
+	return source, err
 }
 
 // requestIsHTTPS reports whether the browser reached us over TLS, either
@@ -109,9 +126,10 @@ func setAccessKeyCookies(w http.ResponseWriter, r *http.Request, fileName, value
 
 	// The cookie is for this host alone (no Domain attribute): a sibling
 	// subdomain has no business receiving the key that opens a file here.
+	w.Header().Set("Cache-Control", "private, no-store")
 	cookie := http.Cookie{
 		Name:     accessKeyHeaderName,
-		Value:    value,
+		Value:    accessCookieValue(value),
 		Path:     path.Join(u.Path, fileName),
 		Expires:  expires,
 		HttpOnly: true,
@@ -125,7 +143,8 @@ func setAccessKeyCookies(w http.ResponseWriter, r *http.Request, fileName, value
 }
 
 func fileAccessHandler(w http.ResponseWriter, r *http.Request) {
-	if !Config.NoDirectAgents && cliUserAgentRe.MatchString(r.Header.Get("User-Agent")) && !strings.EqualFold("application/json", r.Header.Get("Accept")) {
+	readMethod := r.Method == http.MethodGet || r.Method == http.MethodHead
+	if readMethod && !Config.NoDirectAgents && cliUserAgentRe.MatchString(r.Header.Get("User-Agent")) && !strings.EqualFold("application/json", r.Header.Get("Accept")) {
 		fileServeHandler(w, r)
 		return
 	}
@@ -141,14 +160,11 @@ func fileAccessHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// The key may arrive in a form body that checkAccessKey parses. Bound
-	// that body first, or an unauthenticated request for a protected file
-	// makes the server read and buffer a body of any size.
-	if metadata.AccessKey != "" && r.Method == http.MethodPost {
-		r.Body = http.MaxBytesReader(w, r.Body, maxAccessKeyBody)
+	if metadata.AccessKey != "" {
+		w.Header().Set("Cache-Control", "private, no-store")
 	}
 
-	if src, err := checkAccessKey(r, &metadata); err != nil {
+	if src, err := checkPageAccessKey(w, r, &metadata); err != nil {
 		// remove invalid cookie
 		if src == accessKeySourceCookie {
 			setAccessKeyCookies(w, r, fileName, "", time.Unix(0, 0))

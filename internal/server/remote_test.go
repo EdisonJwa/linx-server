@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"io"
 	"net"
@@ -95,6 +96,24 @@ func useRemoteTransport(t *testing.T, rt http.RoundTripper) {
 	})
 }
 
+// countRemoteFetches installs a transport that answers every request with body
+// and counts the requests that reached it. Tests use it to prove that a
+// refused request never contacted the remote address.
+func countRemoteFetches(t *testing.T, body string) *atomic.Int32 {
+	t.Helper()
+
+	var hits atomic.Int32
+	useRemoteTransport(t, roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		hits.Add(1)
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     make(http.Header),
+			Body:       io.NopCloser(strings.NewReader(body)),
+		}, nil
+	}))
+	return &hits
+}
+
 type trackingReadCloser struct {
 	io.Reader
 	closed int32
@@ -117,6 +136,42 @@ type failingPutBackend struct {
 
 func (b *failingPutBackend) Put(key string, r io.Reader, expiry time.Time, deleteKey, accessKey string) (backends.Metadata, error) {
 	return backends.Metadata{}, errors.New("storage failed")
+}
+
+func doRemoteGET(mux http.Handler, target string, headers map[string]string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(http.MethodGet, target, nil)
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, req)
+	return w
+}
+
+// doRemotePOST calls the handler directly: the POST route is owned by the
+// router (server.go), and these tests pin the handler's own contract.
+func doRemotePOST(form url.Values, headers map[string]string) *httptest.ResponseRecorder {
+	return doRemotePOSTBody(form.Encode(), headers)
+}
+
+func doRemotePOSTBody(body string, headers map[string]string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(http.MethodPost, "/upload/remote", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	w := httptest.NewRecorder()
+	uploadRemote(w, req)
+	return w
+}
+
+// remoteTarget builds a GET /upload URL for the remote fixture.
+func remoteTarget(rawURL string, extra url.Values) string {
+	query := url.Values{"url": {rawURL}}
+	for k, values := range extra {
+		query[k] = values
+	}
+	return "/upload?" + query.Encode()
 }
 
 func TestRemoteFetchClosesResponseBody(t *testing.T) {
@@ -158,9 +213,9 @@ func TestRemoteFetchClosesResponseBody(t *testing.T) {
 				}, nil
 			}))
 
-			w := httptest.NewRecorder()
-			req := httptest.NewRequest("GET", "/upload?url=http://remote.example/"+tc.path, nil)
-			mux.ServeHTTP(w, req)
+			w := doRemoteGET(mux, remoteTarget("http://remote.example/"+tc.path, nil), map[string]string{
+				"X-Requested-With": "linx",
+			})
 
 			if w.Code != tc.wantCode {
 				t.Fatalf("status code = %d, want %d (body: %s)", w.Code, tc.wantCode, w.Body.String())
@@ -185,9 +240,9 @@ func TestRemoteFetchHonoursTimeout(t *testing.T) {
 	defer stall.Close()
 
 	start := time.Now()
-	w := httptest.NewRecorder()
-	req := httptest.NewRequest("GET", "/upload?url="+url.QueryEscape(stall.URL+"/file.txt"), nil)
-	mux.ServeHTTP(w, req)
+	w := doRemoteGET(mux, remoteTarget(stall.URL+"/file.txt", nil), map[string]string{
+		"X-Requested-With": "linx",
+	})
 	elapsed := time.Since(start)
 
 	if w.Code == 303 {
@@ -244,16 +299,6 @@ func TestRemoteRedirectToPrivateRefusedAtDial(t *testing.T) {
 	}
 }
 
-func doRemoteUploadRequest(mux http.Handler, target string, headers map[string]string) *httptest.ResponseRecorder {
-	req := httptest.NewRequest("GET", target, nil)
-	for k, v := range headers {
-		req.Header.Set(k, v)
-	}
-	w := httptest.NewRecorder()
-	mux.ServeHTTP(w, req)
-	return w
-}
-
 func TestRemoteUploadAPIKeyGate(t *testing.T) {
 	setupTestConfig(t)
 	key := "remote-upload-api-key"
@@ -261,40 +306,45 @@ func TestRemoteUploadAPIKeyGate(t *testing.T) {
 	Config.RemoteUploads = true
 	mux := setup()
 
-	if w := doRemoteUploadRequest(mux, "/upload", nil); w.Code != 401 {
+	if w := doRemoteGET(mux, "/upload", nil); w.Code != 401 {
 		t.Fatalf("GET /upload without a key = %d, want 401", w.Code)
 	}
-	if w := doRemoteUploadRequest(mux, "/upload", map[string]string{"Linx-Api-Key": "wrong"}); w.Code != 401 {
+	if w := doRemoteGET(mux, "/upload", map[string]string{"Linx-Api-Key": "wrong"}); w.Code != 401 {
 		t.Fatalf("GET /upload with a wrong key = %d, want 401", w.Code)
 	}
-	if w := doRemoteUploadRequest(mux, "/upload", map[string]string{"Linx-Api-Key": key}); w.Code != 303 {
+	if w := doRemoteGET(mux, "/upload", map[string]string{"Linx-Api-Key": key}); w.Code != 303 {
 		t.Fatalf("GET /upload with the key = %d, want 303", w.Code)
+	}
+
+	// The explicit key is enough for the CSRF gate even when the browser sends
+	// no Origin or Referer, and the remote is only contacted afterwards.
+	hits := countRemoteFetches(t, "remote body")
+	if w := doRemoteGET(mux, remoteTarget("http://remote.example/file.txt", nil), map[string]string{
+		"Linx-Api-Key": key,
+	}); w.Code != 303 {
+		t.Fatalf("GET /upload with the key = %d, want 303 (body: %s)", w.Code, w.Body.String())
+	}
+	if hits.Load() != 1 {
+		t.Fatalf("the remote was fetched %d times, want 1", hits.Load())
 	}
 
 	// Plain reads stay open without the API key.
 	filename := generateBarename()
-	if w := doRemoteUploadRequest(mux, "/"+filename, nil); w.Code != 404 {
+	if w := doRemoteGET(mux, "/"+filename, nil); w.Code != 404 {
 		t.Fatalf("GET /%s without a key = %d, want 404", filename, w.Code)
 	}
 
-	// With -basicauth the challenge is sent and the Basic password is accepted.
+	// With -basicauth the Basic password is not a substitute on the legacy
+	// GET: the key must be explicit.
 	Config.BasicAuth = true
 	mux = setup()
 
-	w := doRemoteUploadRequest(mux, "/upload", nil)
-	if w.Code != 401 {
-		t.Fatalf("GET /upload without credentials = %d, want 401", w.Code)
-	}
-	if got := w.Header().Get("WWW-Authenticate"); !strings.HasPrefix(got, "Basic") {
-		t.Fatalf("WWW-Authenticate = %q, want a Basic challenge", got)
-	}
-
-	req := httptest.NewRequest("GET", "/upload", nil)
+	req := httptest.NewRequest(http.MethodGet, remoteTarget("http://remote.example/file.txt", nil), nil)
 	req.SetBasicAuth("linx", key)
 	rec := httptest.NewRecorder()
 	mux.ServeHTTP(rec, req)
-	if rec.Code != 303 {
-		t.Fatalf("GET /upload with the Basic password = %d, want 303", rec.Code)
+	if rec.Code != 401 {
+		t.Fatalf("GET /upload with only the Basic password = %d, want 401", rec.Code)
 	}
 }
 
@@ -305,17 +355,51 @@ func TestRemoteUploadKeyGate(t *testing.T) {
 	Config.RemoteAuthFile = writeAuthFile(t, key)
 	mux := setup()
 
-	if w := doRemoteUploadRequest(mux, "/upload", nil); w.Code != 401 {
+	if w := doRemoteGET(mux, "/upload", nil); w.Code != 401 {
 		t.Fatalf("GET /upload without a remote key = %d, want 401", w.Code)
 	}
 
-	// The key must no longer be accepted from the query string.
-	if w := doRemoteUploadRequest(mux, "/upload?key="+url.QueryEscape(key), nil); w.Code != 401 {
-		t.Fatalf("GET /upload with the key in the query = %d, want 401", w.Code)
+	// A key in the query string is refused explicitly instead of being read
+	// (the old behavior) or silently ignored.
+	if w := doRemoteGET(mux, "/upload?key="+url.QueryEscape(key), nil); w.Code != 400 {
+		t.Fatalf("GET /upload with the key in the query = %d, want 400", w.Code)
 	}
 
-	if w := doRemoteUploadRequest(mux, "/upload", map[string]string{"Linx-Remote-Key": key}); w.Code != 303 {
+	if w := doRemoteGET(mux, "/upload", map[string]string{"Linx-Remote-Key": key}); w.Code != 303 {
 		t.Fatalf("GET /upload with Linx-Remote-Key = %d, want 303", w.Code)
+	}
+
+	// HTTP Basic is not a remote-upload key on the legacy GET.
+	req := httptest.NewRequest(http.MethodGet, "/upload", nil)
+	req.SetBasicAuth("linx", key)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	if rec.Code != 401 {
+		t.Fatalf("GET /upload with the remote key as Basic password = %d, want 401", rec.Code)
+	}
+}
+
+func TestRemoteUploadGETRequiresExplicitHeaderWithoutAuth(t *testing.T) {
+	setupTestConfig(t)
+	Config.RemoteUploads = true
+	mux := setup()
+	hits := countRemoteFetches(t, "remote body")
+
+	target := remoteTarget("http://remote.example/file.txt", nil)
+
+	if w := doRemoteGET(mux, target, nil); w.Code != 400 {
+		t.Fatalf("GET without X-Requested-With = %d, want 400", w.Code)
+	}
+	if hits.Load() != 0 {
+		t.Fatal("a request without an explicit header reached the remote")
+	}
+
+	w := doRemoteGET(mux, target, map[string]string{"X-Requested-With": "linx"})
+	if w.Code != 303 {
+		t.Fatalf("GET with X-Requested-With = %d, want 303 (body: %s)", w.Code, w.Body.String())
+	}
+	if hits.Load() != 1 {
+		t.Fatalf("the remote was fetched %d times, want 1", hits.Load())
 	}
 }
 
@@ -323,28 +407,35 @@ func TestRemoteUploadOriginCheck(t *testing.T) {
 	setupTestConfig(t)
 	Config.RemoteUploads = true
 	mux := setup()
+	hits := countRemoteFetches(t, "remote body")
 
 	cases := []struct {
 		name      string
 		origin    string
 		referer   string
 		fetchSite string
+		explicit  bool
 		want      int
 	}{
-		{"no browser headers", "", "", "", 303},
-		{"same origin", "http://linx.example.org", "", "", 303},
-		{"same origin with slash", Config.SiteURL, "", "", 303},
-		{"same referer", "", Config.SiteURL + "upload", "", 303},
-		{"cross-site origin", "http://evil.example", "", "", 403},
-		{"cross-site referer", "", "http://evil.example/page", "", 403},
-		{"null origin", "null", "", "", 403},
+		{"no headers", "", "", "", false, 400},
+		{"explicit header only", "", "", "", true, 303},
+		// The legacy GET needs X-Requested-With even when a browser names this
+		// site, so an old page cannot trigger it with a plain navigation.
+		{"same origin without explicit header", "http://linx.example.org", "", "", false, 400},
+		{"same origin", "http://linx.example.org", "", "", true, 303},
+		{"same origin with slash", Config.SiteURL, "", "", true, 303},
+		{"same referer without explicit header", "", Config.SiteURL + "upload", "", false, 400},
+		{"same referer", "", Config.SiteURL + "upload", "", true, 303},
+		{"cross-site origin", "http://evil.example", "", "", true, 403},
+		{"cross-site referer", "", "http://evil.example/page", "", true, 403},
+		{"null origin", "null", "", "", true, 403},
 		// What a browser states in Sec-Fetch-Site decides first: a link on
 		// another page is a cross-site navigation even with no Origin and no Referer.
-		{"cross-site navigation without a referer", "", "", "cross-site", 403},
-		{"navigation from a sibling subdomain", "", "", "same-site", 403},
-		{"cross-site against a same-site origin", "http://linx.example.org", "", "cross-site", 403},
-		{"same-origin fetch", "", "", "same-origin", 303},
-		{"address typed in the browser", "", "", "none", 303},
+		{"cross-site navigation without a referer", "", "", "cross-site", true, 403},
+		{"navigation from a sibling subdomain", "", "", "same-site", true, 403},
+		{"cross-site against a same-site origin", "http://linx.example.org", "", "cross-site", true, 403},
+		{"same-origin fetch", "", "", "same-origin", true, 303},
+		{"address typed in the browser", "", "", "none", true, 303},
 	}
 
 	for _, tc := range cases {
@@ -359,11 +450,415 @@ func TestRemoteUploadOriginCheck(t *testing.T) {
 			if tc.fetchSite != "" {
 				headers["Sec-Fetch-Site"] = tc.fetchSite
 			}
-			w := doRemoteUploadRequest(mux, "/upload", headers)
+			if tc.explicit {
+				headers["X-Requested-With"] = "linx"
+			}
+			w := doRemoteGET(mux, remoteTarget("http://remote.example/file.txt", nil), headers)
 			if w.Code != tc.want {
-				t.Fatalf("status code = %d, want %d", w.Code, tc.want)
+				t.Fatalf("status code = %d, want %d (body: %s)", w.Code, tc.want, w.Body.String())
+			}
+			if tc.want != 303 && hits.Load() != 0 {
+				t.Fatalf("a refused request reached the remote %d times", hits.Load())
+			}
+			if tc.want == 303 {
+				if hits.Load() != 1 {
+					t.Fatalf("the remote was fetched %d times, want 1", hits.Load())
+				}
+				hits.Store(0)
 			}
 		})
+	}
+}
+
+func TestRemoteUploadLegacyGETRedirectWithoutURL(t *testing.T) {
+	setupTestConfig(t)
+	Config.RemoteUploads = true
+	mux := setup()
+
+	if w := doRemoteGET(mux, "/upload", nil); w.Code != 303 {
+		t.Fatalf("GET /upload without a URL = %d, want 303", w.Code)
+	}
+	if w := doRemoteGET(mux, "/upload/", map[string]string{"Origin": "http://evil.example"}); w.Code != 303 {
+		t.Fatalf("GET /upload/ without a URL = %d, want 303", w.Code)
+	}
+}
+
+func TestRemoteUploadQuerySecretsRefused(t *testing.T) {
+	setupTestConfig(t)
+	Config.RemoteUploads = true
+	mux := setup()
+	hits := countRemoteFetches(t, "remote body")
+
+	secretParams := []string{"key", "api_key", "apikey", "accesskey", "access_key", "deletekey", "delete_key", "Linx-Access-Key"}
+	for _, param := range secretParams {
+		t.Run("GET "+param, func(t *testing.T) {
+			target := remoteTarget("http://remote.example/file.txt", url.Values{param: {"a-secret-value"}})
+			w := doRemoteGET(mux, target, map[string]string{"X-Requested-With": "linx"})
+			if w.Code != 400 {
+				t.Fatalf("GET with %s in the query = %d, want 400", param, w.Code)
+			}
+			if hits.Load() != 0 {
+				t.Fatal("a request with a query secret reached the remote")
+			}
+		})
+
+		t.Run("POST "+param, func(t *testing.T) {
+			target := "/upload/remote?" + url.Values{param: {"a-secret-value"}}.Encode()
+			req := httptest.NewRequest(http.MethodPost, target, strings.NewReader(url.Values{
+				"url": {"http://remote.example/file.txt"},
+			}.Encode()))
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			req.Header.Set("X-Requested-With", "linx")
+			w := httptest.NewRecorder()
+			uploadRemote(w, req)
+			if w.Code != 400 {
+				t.Fatalf("POST with %s in the query = %d, want 400", param, w.Code)
+			}
+			if hits.Load() != 0 {
+				t.Fatal("a request with a query secret reached the remote")
+			}
+		})
+	}
+}
+
+func TestRemoteUploadPOSTThroughRouter(t *testing.T) {
+	setupTestConfig(t)
+	Config.RemoteUploads = true
+	mux := setup()
+	hits := countRemoteFetches(t, "hello remote")
+
+	form := url.Values{
+		"url":    {"http://remote.example/file.txt"},
+		"expiry": {"60"},
+	}
+	req := httptest.NewRequest(http.MethodPost, "/upload/remote", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("X-Requested-With", "linx")
+	req.Header.Set("Accept", "application/json")
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("POST /upload/remote through the router = %d, want 200 (body: %s)", w.Code, w.Body.String())
+	}
+	if hits.Load() != 1 {
+		t.Fatalf("the remote was fetched %d times, want 1", hits.Load())
+	}
+}
+
+func TestRemoteUploadPOSTRequiresExplicitHeader(t *testing.T) {
+	setupTestConfig(t)
+	Config.RemoteUploads = true
+	_ = setup()
+	hits := countRemoteFetches(t, "remote body")
+
+	form := url.Values{"url": {"http://remote.example/file.txt"}}
+
+	if w := doRemotePOST(form, nil); w.Code != 400 {
+		t.Fatalf("POST without an explicit header = %d, want 400", w.Code)
+	}
+	if hits.Load() != 0 {
+		t.Fatal("a POST without an explicit header reached the remote")
+	}
+
+	if w := doRemotePOST(form, map[string]string{"Origin": "http://linx.example.org"}); w.Code != 400 {
+		t.Fatalf("POST with only Origin = %d, want 400", w.Code)
+	}
+	if hits.Load() != 0 {
+		t.Fatal("a POST without an explicit header reached the remote")
+	}
+
+	// A credential header is also explicit proof, for an API client that
+	// already carries one.
+	w := doRemotePOST(form, map[string]string{"Linx-Access-Key": "header-access-key"})
+	if w.Code != 303 {
+		t.Fatalf("POST with only Linx-Access-Key = %d, want 303 (body: %s)", w.Code, w.Body.String())
+	}
+	if hits.Load() != 1 {
+		t.Fatalf("the remote was fetched %d times, want 1", hits.Load())
+	}
+}
+
+func TestRemoteUploadPOSTRefusesCrossSiteRequests(t *testing.T) {
+	setupTestConfig(t)
+	Config.RemoteUploads = true
+	_ = setup()
+	hits := countRemoteFetches(t, "remote body")
+
+	cases := []struct {
+		name    string
+		headers map[string]string
+	}{
+		{"cross-origin", map[string]string{"X-Requested-With": "linx", "Origin": "http://evil.example"}},
+		{"cross-site fetch", map[string]string{"X-Requested-With": "linx", "Sec-Fetch-Site": "cross-site"}},
+		{"sibling site fetch", map[string]string{"X-Requested-With": "linx", "Sec-Fetch-Site": "same-site"}},
+		{"cross-origin referer", map[string]string{"X-Requested-With": "linx", "Referer": "http://evil.example/page"}},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			w := doRemotePOST(url.Values{"url": {"http://remote.example/file.txt"}}, tc.headers)
+			if w.Code != 400 {
+				t.Fatalf("POST = %d, want 400 (body: %s)", w.Code, w.Body.String())
+			}
+			if hits.Load() != 0 {
+				t.Fatal("a refused POST reached the remote")
+			}
+		})
+	}
+}
+
+func TestRemoteUploadPOSTBoundsForm(t *testing.T) {
+	setupTestConfig(t)
+	Config.RemoteUploads = true
+	_ = setup()
+	hits := countRemoteFetches(t, "remote body")
+
+	body := "url=" + url.QueryEscape("http://remote.example/file.txt") +
+		"&access_key=" + strings.Repeat("a", maxRemoteUploadFormBody)
+	w := doRemotePOSTBody(body, map[string]string{"X-Requested-With": "linx"})
+	if w.Code != 400 {
+		t.Fatalf("POST with an oversized form = %d, want 400", w.Code)
+	}
+	if hits.Load() != 0 {
+		t.Fatal("an oversized form reached the remote")
+	}
+}
+
+func TestRemoteUploadPOSTStoresFormFields(t *testing.T) {
+	setupTestConfig(t)
+	Config.RemoteUploads = true
+	_ = setup()
+	hits := countRemoteFetches(t, "hello remote")
+
+	w := doRemotePOST(url.Values{
+		"url":        {"http://remote.example/file.txt"},
+		"expiry":     {"60"},
+		"access_key": {"form-access-key"},
+	}, map[string]string{
+		"X-Requested-With": "linx",
+		"Accept":           "application/json",
+	})
+	if w.Code != http.StatusOK {
+		t.Fatalf("POST /upload/remote = %d, want 200 (body: %s)", w.Code, w.Body.String())
+	}
+	if hits.Load() != 1 {
+		t.Fatalf("the remote was fetched %d times, want 1", hits.Load())
+	}
+
+	var got struct {
+		URL       string `json:"url"`
+		Filename  string `json:"filename"`
+		DeleteKey string `json:"delete_key"`
+		AccessKey string `json:"access_key"`
+		Expiry    string `json:"expiry"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+		t.Fatalf("response is not JSON: %v (%s)", err, w.Body.String())
+	}
+	if got.Filename != "file.txt" {
+		t.Fatalf("filename = %q, want file.txt", got.Filename)
+	}
+	if got.DeleteKey == "" {
+		t.Fatal("the response has no generated delete key")
+	}
+	if got.AccessKey != "form-access-key" {
+		t.Fatalf("access_key = %q, want the form value", got.AccessKey)
+	}
+	if got.Expiry == "0" {
+		t.Fatal("expiry was not applied")
+	}
+
+	if _, err := os.Stat(filepath.Join(Config.FilesDir, "file.txt")); err != nil {
+		t.Fatalf("the fetched file was not stored: %v", err)
+	}
+}
+
+func TestRemoteUploadPOSTHonoursKeyHeaders(t *testing.T) {
+	setupTestConfig(t)
+	Config.RemoteUploads = true
+	_ = setup()
+	hits := countRemoteFetches(t, "hello remote")
+
+	w := doRemotePOST(url.Values{
+		"url":       {"http://remote.example/name.txt"},
+		"randomize": {"yes"},
+	}, map[string]string{
+		"X-Requested-With": "linx",
+		"Linx-Access-Key":  "header-access-key",
+		"Linx-Delete-Key":  "header-delete-key",
+		"Accept":           "application/json",
+	})
+	if w.Code != http.StatusOK {
+		t.Fatalf("POST /upload/remote = %d, want 200 (body: %s)", w.Code, w.Body.String())
+	}
+	if hits.Load() != 1 {
+		t.Fatalf("the remote was fetched %d times, want 1", hits.Load())
+	}
+
+	var got struct {
+		Filename  string `json:"filename"`
+		DeleteKey string `json:"delete_key"`
+		AccessKey string `json:"access_key"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+		t.Fatalf("response is not JSON: %v (%s)", err, w.Body.String())
+	}
+	if got.DeleteKey != "header-delete-key" {
+		t.Fatalf("delete_key = %q, want the header value", got.DeleteKey)
+	}
+	if got.AccessKey != "header-access-key" {
+		t.Fatalf("access_key = %q, want the header value", got.AccessKey)
+	}
+	if got.Filename == "name.txt" {
+		t.Fatalf("filename = %q, want a randomized name", got.Filename)
+	}
+}
+
+func TestRemoteUploadPOSTDirectURLRedirects(t *testing.T) {
+	setupTestConfig(t)
+	Config.RemoteUploads = true
+	_ = setup()
+	_ = countRemoteFetches(t, "hello remote")
+
+	w := doRemotePOST(url.Values{
+		"url":        {"http://remote.example/file.txt"},
+		"direct_url": {"yes"},
+	}, map[string]string{"X-Requested-With": "linx"})
+	if w.Code != http.StatusSeeOther {
+		t.Fatalf("POST /upload/remote = %d, want 303 (body: %s)", w.Code, w.Body.String())
+	}
+	if want := Config.SitePath + Config.SelifPath + "file.txt"; w.Header().Get("Location") != want {
+		t.Fatalf("Location = %q, want %q", w.Header().Get("Location"), want)
+	}
+}
+
+func TestRemoteUploadGETHonoursKeyHeaders(t *testing.T) {
+	setupTestConfig(t)
+	Config.RemoteUploads = true
+	mux := setup()
+	hits := countRemoteFetches(t, "hello remote")
+
+	w := doRemoteGET(mux, remoteTarget("http://remote.example/file.txt", nil), map[string]string{
+		"X-Requested-With": "linx",
+		"Linx-Access-Key":  "header-access-key",
+		"Linx-Delete-Key":  "header-delete-key",
+		"Accept":           "application/json",
+	})
+	if w.Code != http.StatusOK {
+		t.Fatalf("GET /upload with key headers = %d, want 200 (body: %s)", w.Code, w.Body.String())
+	}
+	if hits.Load() != 1 {
+		t.Fatalf("the remote was fetched %d times, want 1", hits.Load())
+	}
+
+	var got struct {
+		DeleteKey string `json:"delete_key"`
+		AccessKey string `json:"access_key"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+		t.Fatalf("response is not JSON: %v (%s)", err, w.Body.String())
+	}
+	if got.DeleteKey != "header-delete-key" {
+		t.Fatalf("delete_key = %q, want the header value", got.DeleteKey)
+	}
+	if got.AccessKey != "header-access-key" {
+		t.Fatalf("access_key = %q, want the header value", got.AccessKey)
+	}
+}
+
+func TestRemoteUploadPOSTCredentials(t *testing.T) {
+	setupTestConfig(t)
+	key := "remote-post-api-key"
+	Config.AuthFile = writeAuthFile(t, key)
+	Config.RemoteUploads = true
+	_ = setup()
+	hits := countRemoteFetches(t, "hello remote")
+
+	form := url.Values{"url": {"http://remote.example/file.txt"}}
+	explicit := map[string]string{"X-Requested-With": "linx"}
+
+	if w := doRemotePOST(form, explicit); w.Code != 401 {
+		t.Fatalf("POST without an API key = %d, want 401", w.Code)
+	}
+	if hits.Load() != 0 {
+		t.Fatal("a POST without an API key reached the remote")
+	}
+
+	headers := map[string]string{"X-Requested-With": "linx", "Linx-Api-Key": "wrong"}
+	if w := doRemotePOST(form, headers); w.Code != 401 {
+		t.Fatalf("POST with a wrong API key = %d, want 401", w.Code)
+	}
+	if hits.Load() != 0 {
+		t.Fatal("a POST with a wrong API key reached the remote")
+	}
+
+	headers["Linx-Api-Key"] = key
+	if w := doRemotePOST(form, headers); w.Code != 303 {
+		t.Fatalf("POST with the API key = %d, want 303 (body: %s)", w.Code, w.Body.String())
+	}
+	if hits.Load() != 1 {
+		t.Fatalf("the remote was fetched %d times, want 1", hits.Load())
+	}
+}
+
+func TestRemoteUploadPOSTRemoteKey(t *testing.T) {
+	setupTestConfig(t)
+	key := "remote-post-remote-key"
+	Config.RemoteUploads = true
+	Config.RemoteAuthFile = writeAuthFile(t, key)
+	_ = setup()
+	hits := countRemoteFetches(t, "hello remote")
+
+	form := url.Values{"url": {"http://remote.example/file.txt"}}
+
+	if w := doRemotePOST(form, map[string]string{"X-Requested-With": "linx"}); w.Code != 401 {
+		t.Fatalf("POST without a remote key = %d, want 401", w.Code)
+	}
+	if hits.Load() != 0 {
+		t.Fatal("a POST without a remote key reached the remote")
+	}
+
+	w := doRemotePOST(form, map[string]string{
+		"X-Requested-With": "linx",
+		"Linx-Remote-Key":  key,
+	})
+	if w.Code != 303 {
+		t.Fatalf("POST with the remote key = %d, want 303 (body: %s)", w.Code, w.Body.String())
+	}
+	if hits.Load() != 1 {
+		t.Fatalf("the remote was fetched %d times, want 1", hits.Load())
+	}
+}
+
+func TestRemoteUploadValidatesBeforeFetch(t *testing.T) {
+	setupTestConfig(t)
+	Config.RemoteUploads = true
+	mux := setup()
+	hits := countRemoteFetches(t, "remote body")
+
+	// A malformed or unsupported URL is refused before any connection.
+	for _, raw := range []string{"ftp://remote.example/file.txt", "http:///no-host", "://bad"} {
+		w := doRemoteGET(mux, remoteTarget(raw, nil), map[string]string{"X-Requested-With": "linx"})
+		if w.Code != 400 {
+			t.Fatalf("GET with URL %q = %d, want 400", raw, w.Code)
+		}
+		if hits.Load() != 0 {
+			t.Fatalf("the remote was contacted for URL %q", raw)
+		}
+	}
+
+	// A key too short for the server's own rule is a client error before the
+	// fetch, not after the remote file has already arrived.
+	w := doRemoteGET(mux, remoteTarget("http://remote.example/file.txt", nil), map[string]string{
+		"X-Requested-With": "linx",
+		"Linx-Access-Key":  "short",
+	})
+	if w.Code != 400 {
+		t.Fatalf("GET with a short access key = %d, want 400", w.Code)
+	}
+	if hits.Load() != 0 {
+		t.Fatal("a request with a short access key reached the remote")
 	}
 }
 
@@ -394,10 +889,13 @@ func TestRemoteUploadStoresOnlySuccessfulResponses(t *testing.T) {
 
 	// The JSON answer spares this test the HTML error page, which needs the
 	// template set the server loads at start-up.
-	json := map[string]string{"Accept": "application/json"}
+	jsonHeaders := map[string]string{
+		"Accept":           "application/json",
+		"X-Requested-With": "linx",
+	}
 	for _, path := range []string{"/missing", "/big"} {
 		before := hits.Load()
-		w := doRemoteUploadRequest(mux, "/upload?url="+url.QueryEscape(remote.URL+path), json)
+		w := doRemoteGET(mux, remoteTarget(remote.URL+path, nil), jsonHeaders)
 		if w.Code != http.StatusInternalServerError {
 			t.Fatalf("GET /upload?url=%s = %d, want 500 (%s)", path, w.Code, w.Body.String())
 		}
@@ -413,7 +911,7 @@ func TestRemoteUploadStoresOnlySuccessfulResponses(t *testing.T) {
 		}
 	}
 
-	if w := doRemoteUploadRequest(mux, "/upload?url="+url.QueryEscape(remote.URL+"/file.txt"), nil); w.Code != http.StatusSeeOther {
+	if w := doRemoteGET(mux, remoteTarget(remote.URL+"/file.txt", nil), map[string]string{"X-Requested-With": "linx"}); w.Code != http.StatusSeeOther {
 		t.Fatalf("GET /upload?url=<a 200 answer> = %d, want 303", w.Code)
 	}
 }

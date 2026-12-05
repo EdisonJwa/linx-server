@@ -52,7 +52,7 @@ func TestCheckAccessKeyNoStoredKey(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			src, err := checkAccessKey(tc.req, &metadata)
+			src, err := checkPageAccessKey(httptest.NewRecorder(), tc.req, &metadata)
 			if src != accessKeySourceNone || err != nil {
 				t.Fatalf("checkAccessKey = (%v, %v), want (%v, nil)", src, err, accessKeySourceNone)
 			}
@@ -81,7 +81,7 @@ func TestCheckAccessKeySources(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			src, err := checkAccessKey(tc.req, &metadata)
+			src, err := checkPageAccessKey(httptest.NewRecorder(), tc.req, &metadata)
 			if src != tc.wantSrc {
 				t.Fatalf("checkAccessKey source = %v, want %v", src, tc.wantSrc)
 			}
@@ -138,7 +138,7 @@ func TestCheckAccessKeyFirstPresentSourceDecides(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			src, err := checkAccessKey(tc.req, &metadata)
+			src, err := checkPageAccessKey(httptest.NewRecorder(), tc.req, &metadata)
 			if src != tc.wantSrc {
 				t.Fatalf("checkAccessKey source = %v, want %v", src, tc.wantSrc)
 			}
