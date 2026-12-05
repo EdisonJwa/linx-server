@@ -12,15 +12,17 @@ on:
     tags:
       - 'v*'
 
-# Least privilege: the workflow only reads the repository. The registry
-# credentials are the DOCKER_USERNAME/DOCKER_PASSWORD secrets, not this token.
+# Least privilege: the workflow reads the repository; the docker job below
+# adds packages: write, which lets it publish to the GitHub Container
+# Registry with the run's own token (no Docker Hub credentials needed).
 permissions:
   contents: read
 
-# The image to publish. A fork sets its own with a repository variable named
-# DOCKER_IMAGE (Settings > Secrets and variables > Actions > Variables).
+# The image to publish. Empty means ghcr.io/<owner>/<repo>; a fork can
+# publish elsewhere by setting a repository variable named DOCKER_IMAGE
+# (Settings > Secrets and variables > Actions > Variables).
 env:
-  DOCKER_IMAGE: ${{ vars.DOCKER_IMAGE || 'edisonjwa/linx-server' }}
+  DOCKER_IMAGE: ${{ vars.DOCKER_IMAGE }}
   DOCKER_PLATFORMS: linux/amd64,linux/arm/v6,linux/arm/v7,linux/arm64/v8,linux/386
 
 jobs:
@@ -93,6 +95,9 @@ jobs:
     needs: test
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -106,15 +111,18 @@ jobs:
       - name: Compute image metadata
         id: meta
         run: |
+          # GHCR names are lowercase; the repository variable can override the registry.
+          echo "image=${DOCKER_IMAGE:-ghcr.io/${GITHUB_REPOSITORY,,}}" >> "$GITHUB_OUTPUT"
           echo "version=version-${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
           echo "build_date=$(date -u +'%Y-%m-%dT%H:%M:%SZ')" >> "$GITHUB_OUTPUT"
           echo "vcs_ref=${GITHUB_SHA::8}" >> "$GITHUB_OUTPUT"
 
-      - name: Log in to Docker Hub
+      - name: Log in to the GitHub Container Registry
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
-          username: ${{ secrets.DOCKER_USERNAME }}
-          password: ${{ secrets.DOCKER_PASSWORD }}
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
           # replaces the old "Clear" step: log out when the job ends
           logout: true
 
@@ -129,8 +137,8 @@ jobs:
           platforms: ${{ env.DOCKER_PLATFORMS }}
           push: true
           tags: |
-            ${{ env.DOCKER_IMAGE }}:${{ steps.meta.outputs.version }}
-            ${{ env.DOCKER_IMAGE }}:latest
+            ${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.version }}
+            ${{ steps.meta.outputs.image }}:latest
           build-args: |
             VERSION=${{ steps.meta.outputs.version }}
             BUILD_DATE=${{ steps.meta.outputs.build_date }}
@@ -140,7 +148,7 @@ jobs:
       # the unversioned third-party mplatform/mquery image the old job used.
       - name: Verify published manifest
         run: |
-          ref="${DOCKER_IMAGE}:${{ steps.meta.outputs.version }}"
+          ref="${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.version }}"
           digest="${{ steps.build.outputs.digest }}"
           if [ -z "$digest" ]; then
             echo "::error::build-push-action reported no digest for ${ref}"
@@ -151,4 +159,4 @@ jobs:
           printf '%s\n' "$out"
           # fail unless the registry serves the digest this run built
           printf '%s\n' "$out" | grep -F -- "$digest"
-          docker buildx imagetools inspect "${DOCKER_IMAGE}:latest"
+          docker buildx imagetools inspect "${{ steps.meta.outputs.image }}:latest"

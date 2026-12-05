@@ -31,9 +31,10 @@ the server around them. The differences are listed under
 
 ### Docker
 
-The release workflow publishes an image when a `v*` tag is pushed, to the name
-in the repository variable `DOCKER_IMAGE` (default `edisonjwa/linx-server`).
-Until a release is published, build it yourself:
+The release workflow publishes an image when a `v*` tag is pushed, to the
+GitHub Container Registry as `ghcr.io/edisonjwa/linx-server` (a fork publishes
+under its own `ghcr.io/<owner>/<repo>`, or wherever the `DOCKER_IMAGE`
+repository variable points). Until a release is published, build it yourself:
 
 ```sh
 docker build -t linx-server .
