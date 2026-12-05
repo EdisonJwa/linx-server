@@ -1,0 +1,21 @@
+# The Vite entry HTML is copied into dist by the build: LF at the source keeps
+# the generated page identical on Windows and on the CI runner.
+ui/index.html text eol=lf
+
+# The generated interface (ui/dist) and the design kit it copies (ui/public/assets)
+# are shipped byte for byte: the Go binary embeds dist, and the gate compares the
+# kit with the build. Keep the text files LF on every platform, so a build on
+# Windows and a build on the CI runner produce the same bytes; the binaries stay
+# untouched.
+ui/dist/**/*.html text eol=lf
+ui/dist/**/*.js   text eol=lf
+ui/dist/**/*.css  text eol=lf
+ui/dist/**/*.json text eol=lf
+ui/dist/**/*.svg  text eol=lf
+ui/dist/**/*.txt  text eol=lf
+ui/dist/**/*.woff2 binary
+ui/dist/**/*.jpg   binary
+ui/dist/**/*.png   binary
+ui/public/assets/**/*.css text eol=lf
+ui/public/assets/**/*.js  text eol=lf
+ui/public/assets/**/*.svg text eol=lf
