@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"net/http"
@@ -161,9 +162,9 @@ func (b LocalfsBackend) writeMetadata(key string, metadata backends.Metadata) er
 	if err != nil {
 		return err
 	}
-	f, err := os.OpenFile(metaPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0666)
+	f, err := os.OpenFile(metaPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if errors.Is(err, fs.ErrExist) {
-		f, err = createTemp(b.metaPath, metaTempPrefix)
+		f, err = createTemp(b.metaPath, metaTempPrefix, 0600)
 	} else if err != nil {
 		return err
 	}
@@ -185,31 +186,30 @@ func (b LocalfsBackend) writeMetadata(key string, metadata backends.Metadata) er
 // Put stores r under key in one pass. The content is counted and hashed as it
 // is written, and the file is not read a second time for its checksum.
 //
-// A new name is made under its own name: nothing is answerable under a name
-// before its metadata exists, so nothing is ever served half-written, and an
-// upload that fails midway is taken away again. A name that is already stored
-// is replaced whole: the new content is written beside the old file and
-// renamed over it once it is complete, so the old file is served until the
-// last moment and an upload that fails midway leaves it as it was.
+// The bytes always land in a temporary file first. Nothing is answerable under
+// key until that file is complete: a new name gets its metadata and then the
+// rename, and a name that is already stored keeps serving the old bytes until
+// the new metadata is in place and the rename follows it. An upload that fails
+// before that rename leaves the stored file as it was. Publishing the metadata
+// before the bytes means a password-protected replacement is never served, even
+// briefly, under the old record.
+//
+// A password-protected file is mode 0600. A public file stays mode 0666 before
+// the umask, so another account or a reverse proxy can still read the directory.
 func (b LocalfsBackend) Put(key string, r io.Reader, expiry time.Time, deleteKey, accessKey string) (m backends.Metadata, err error) {
 	filePath := path.Join(b.filesPath, key)
 
-	f, err := os.OpenFile(filePath, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0666)
-	if errors.Is(err, fs.ErrExist) {
-		f, err = createTemp(b.filesPath, uploadTempPrefix)
-	} else if err != nil {
+	f, err := createTemp(b.filesPath, uploadTempPrefix, 0666)
+	if err != nil {
 		return m, err
 	}
-	// What is on disk until the upload is complete: the file under its own
-	// name, or a temporary one beside the file it replaces.
 	name := f.Name()
-	keep := false
 	defer func() {
-		// What is not kept is taken away: the part of an upload that failed.
+		// Close before remove: Windows refuses to remove an open file.
 		f.Close()
-		if !keep {
-			os.Remove(name)
-		}
+		// A successful publish renamed this path away. Removing what is left
+		// only takes the temporary file of an upload that did not finish.
+		os.Remove(name)
 	}()
 
 	mw := helpers.NewMetadataWriter(f)
@@ -230,21 +230,85 @@ func (b LocalfsBackend) Put(key string, r io.Reader, expiry time.Time, deleteKey
 	}
 	m.ArchiveFiles, _ = helpers.ListArchiveFiles(m.Mimetype, m.Size, f)
 
-	if err = f.Close(); err != nil {
-		return m, err
-	}
-	if name != filePath {
-		if err = os.Rename(name, filePath); err != nil {
+	if accessKey != "" {
+		if err = f.Chmod(0600); err != nil {
 			return m, err
 		}
 	}
-	keep = true
-	if err = b.writeMetadata(key, m); err != nil {
-		os.Remove(filePath)
+	// Cleanup may have unlinked a temporary file that sat idle past its grace
+	// period. Writing metadata for it would publish a name whose bytes are gone.
+	if err = stillStored(name, f); err != nil {
+		return m, err
+	}
+	if err = f.Close(); err != nil {
 		return m, err
 	}
 
-	return
+	if _, statErr := os.Lstat(filePath); errors.Is(statErr, fs.ErrNotExist) {
+		err = b.publishNew(key, name, filePath, m)
+	} else if statErr != nil {
+		err = statErr
+	} else {
+		err = b.replaceStored(key, name, filePath, m)
+	}
+	return m, err
+}
+
+// publishNew writes the metadata and then moves the finished temporary file
+// onto key. If the rename fails, the metadata is removed again: a record must
+// not outlive an upload that the caller is about to hear failed.
+func (b LocalfsBackend) publishNew(key, tempName, filePath string, m backends.Metadata) error {
+	if err := b.writeMetadata(key, m); err != nil {
+		return err
+	}
+	if err := os.Rename(tempName, filePath); err != nil {
+		os.Remove(path.Join(b.metaPath, key))
+		return err
+	}
+	return nil
+}
+
+// replaceStored publishes new metadata while the old bytes are still the ones
+// served, then renames the new bytes over them. The previous record is put
+// back if that rename fails, so a metadata failure cannot destroy the file
+// that was already stored.
+func (b LocalfsBackend) replaceStored(key, tempName, filePath string, m backends.Metadata) error {
+	metaPath := path.Join(b.metaPath, key)
+	oldMeta, readErr := os.ReadFile(metaPath)
+	if readErr != nil && !errors.Is(readErr, fs.ErrNotExist) {
+		return readErr
+	}
+
+	if err := b.writeMetadata(key, m); err != nil {
+		return err
+	}
+	if err := os.Rename(tempName, filePath); err != nil {
+		if readErr == nil {
+			_ = os.WriteFile(metaPath, oldMeta, 0600)
+		} else {
+			os.Remove(metaPath)
+		}
+		return err
+	}
+	return nil
+}
+
+// stillStored reports whether the file open as f is still the directory entry
+// at name. An unlinked upload keeps a writable descriptor on Linux, so the
+// writes succeed and only this check can tell that the name is gone.
+func stillStored(name string, f *os.File) error {
+	openInfo, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	pathInfo, err := os.Stat(name)
+	if err != nil {
+		return fmt.Errorf("upload disappeared before it was stored: %w", err)
+	}
+	if !os.SameFile(openInfo, pathInfo) {
+		return errors.New("upload disappeared before it was stored")
+	}
+	return nil
 }
 
 func (b LocalfsBackend) PutMetadata(key string, m backends.Metadata) (err error) {
@@ -300,17 +364,17 @@ func NewLocalfsBackend(metaPath string, filesPath string) LocalfsBackend {
 	}
 }
 
-// createTemp is os.CreateTemp with the file mode os.Create gives: 0666
-// before the umask, where os.CreateTemp makes a private 0600 file. A stored
-// upload keeps the permissions it always had, for a reader on another account
-// or a reverse proxy serving the directory itself.
-func createTemp(dir, prefix string) (*os.File, error) {
+// createTemp is os.CreateTemp with an explicit mode, where os.CreateTemp makes
+// a private 0600 file. A public upload uses 0666 before the umask, so a reader
+// on another account or a reverse proxy serving the directory itself can still
+// read it. Metadata, which holds delete and access keys, uses 0600.
+func createTemp(dir, prefix string, mode os.FileMode) (*os.File, error) {
 	for range 10000 {
 		suffix, err := randomSuffix()
 		if err != nil {
 			return nil, err
 		}
-		f, err := os.OpenFile(path.Join(dir, prefix+suffix), os.O_RDWR|os.O_CREATE|os.O_EXCL, 0666)
+		f, err := os.OpenFile(path.Join(dir, prefix+suffix), os.O_RDWR|os.O_CREATE|os.O_EXCL, mode)
 		if errors.Is(err, fs.ErrExist) {
 			continue
 		}

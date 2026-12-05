@@ -212,9 +212,12 @@ func TestPutNewNameIsNotAnswerableUntilComplete(t *testing.T) {
 	if _, _, err := b.Get("arriving.txt"); !errors.Is(err, backends.NotFoundErr) {
 		t.Fatalf("Get during the upload = %v, want %v", err, backends.NotFoundErr)
 	}
-	// What is on disk is the arriving file under its own name, and no record.
-	if entries[0].Name() != "arriving.txt" {
-		t.Fatalf("the files directory during the upload holds %q, want arriving.txt", entries[0].Name())
+	// The bytes are a temporary file until the upload finishes. The final name
+	// is not created early: cleanup would otherwise unlink it as an orphan
+	// while this write still had it open, and Put would then publish a
+	// record for a file that is gone.
+	if !strings.HasPrefix(entries[0].Name(), ".linx-upload-") {
+		t.Fatalf("the files directory during the upload holds %q, want a temporary upload", entries[0].Name())
 	}
 	assertDirEmpty(t, b.metaPath, "during the upload")
 
