@@ -197,7 +197,10 @@ body .dialog .dialog__close.btn { position: absolute; top: var(--s-3); right: va
    frame. The window is as tall as the first screen leaves it, so on a short screen (a laptop's
    browser window: about 650px) the zone gives its height up, down to a strip, for the options and
    the result card under it: nothing then scrolls inside the window */
-.dropzone--fill { flex: 1 1 auto; min-height: clamp(64px, calc(100svh - 510px), 168px); }
+/* the target takes the window's spare height, but never gives its own back: flex-basis 0 with
+   grow only, so the options below it keep their place when a field appears (the access password
+   opens a row taller than the switch) instead of being paid for out of the target's height */
+.dropzone--fill { flex: 1 1 auto; min-height: clamp(96px, calc(100svh - 510px), 168px); }
 /* a phone: the window is a block of the first screen's own flow, as tall as what it holds (the kit
    floats it over the picture box and squeezes it to the screen's remainder, which here is less than
    the target and the options need). With spare room the box still grows to fill the screen; without
@@ -394,8 +397,30 @@ body .dialog .dialog__close.btn { position: absolute; top: var(--s-3); right: va
 .paste__form--plain { grid-template-areas: "editor" "submit" "side"; }
 /* the choices: as many to a line as the width has room for */
 .paste__options { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: var(--s-4); align-items: start; }
-/* the password's switch and its field stand apart from the other choices */
+
 .paste__access { display: grid; gap: var(--s-4); padding-top: var(--s-4); border-top: 1px solid var(--line); }
+/* the access row asks how wide it is: in the paste page's column it needs two lines */
+.paste__access { container-type: inline-size; }
+/* a field with one action beside its control (the password and its Generate button): the control
+   takes what is left, the button keeps its own width */
+.field__with-action { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--s-2); align-items: center; }
+/* a labelled row with three parts: the label, the field (with its action), the switch. The row is
+   exactly the control height, and the field is always present, so toggling the switch changes
+   nothing about where anything sits */
+.field--row-across { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: var(--s-3); align-items: center; min-height: var(--btn-h); }
+.field--row-across > label { display: inline-flex; align-items: center; }
+/* a disabled field in that row keeps its size: the row never collapses or grows around it */
+.field--row-across .field__with-action { margin: 0; }
+/* in a narrow column (the paste page's side panel) three parts do not fit on one line: the label
+   and the switch share the first line, the field takes the second. The row keeps one height in
+   both states, so the switch still does not move. */
+@container (max-width: 420px) {
+  .field--row-across { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "label switch" "field field"; gap: var(--s-2) var(--s-3); }
+  .field--row-across > label { grid-area: label; }
+  .field--row-across > .field__with-action { grid-area: field; }
+  .field--row-across > .switch { grid-area: switch; }
+}
+
 @media (min-width: 1024px) {
   .paste__form { grid-template-columns: minmax(0, 1fr) minmax(280px, 360px); grid-template-areas: "head head" "editor side" "submit submit"; column-gap: var(--s-7); }
   .paste__form--plain { grid-template-areas: "editor side" "submit submit"; }
@@ -474,7 +499,13 @@ noscript .tool { min-height: 0; }
    and no closing pitch; the bar carries the links, and the window's own bar carries the instance's
    name and its limit. The screen is exactly the viewport, so nothing scrolls to reach the result. */
 .app { display: block; }
-.app__screen { display: flex; flex-direction: column; box-sizing: border-box; height: 100svh; padding-top: calc(var(--nav) + var(--s-5)); padding-bottom: var(--s-5); }
+/* the screen is at least one viewport, not exactly one: the upload window grows when a field
+   opens (the access password) and the page scrolls a little, instead of the target above it
+   giving up height and moving every control under the pointer */
+.app__screen { display: flex; flex-direction: column; box-sizing: border-box; min-height: 100svh; padding-top: calc(var(--nav) + var(--s-5)); padding-bottom: var(--s-5); }
+/* no min-height: 0 here: it would let the column shrink below its content, which is what stole
+   height from the drop zone (and moved the switch) when the password row opened. With the
+   automatic minimum the column keeps its content's height and the screen grows instead. */
 .app__wrap { display: flex; flex: 1 1 auto; flex-direction: column; min-height: 0; }
 /* the heading and its one line, on the container's left line */
 .app__head { flex: none; display: grid; gap: var(--s-1); margin-bottom: var(--s-4); }

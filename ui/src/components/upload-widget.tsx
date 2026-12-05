@@ -10,7 +10,7 @@ import { Field } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { Progress } from "@/components/ui/progress"
 import { Switch } from "@/components/ui/switch"
-import { ApiError, askBrowserAuth, deleteFile, keyTooShort, MIN_KEY_LENGTH, uploadFile, uploadRemote, type UploadOptions, type UploadResult } from "@/lib/api"
+import { ApiError, askBrowserAuth, deleteFile, generateKey, keyTooShort, MIN_KEY_LENGTH, uploadFile, uploadRemote, type UploadOptions, type UploadResult } from "@/lib/api"
 import { announce } from "@/lib/announce"
 import { bytes, expiryWords } from "@/lib/format"
 import { defaultExpiry, type Site } from "@/lib/state"
@@ -300,32 +300,39 @@ export function UploadWidget({ site }: { site: Site }) {
           <Field row label="Random filename" htmlFor="randomize">
             <Switch id="randomize" checked={randomize || site.forceRandom} disabled={site.forceRandom} onCheckedChange={setRandomize} />
           </Field>
-          <Field row label="Access password" htmlFor="locked">
-            <Switch
-              id="locked"
-              checked={locked}
-              onCheckedChange={(value) => {
-                setLocked(value)
-                setPasswordError(null)
-              }}
-            />
-          </Field>
-          {locked ? (
-            <Field label="Password" htmlFor="access-key" hint={`At least ${MIN_KEY_LENGTH} characters. Limits who can open the file; it does not encrypt it.`} error={passwordError ?? undefined} className="upload-options__wide">
+          {/* One row: the label, the password it opens, the switch. The row is the control height
+              and the field is always there (disabled until the switch is on), so turning the
+              switch on never moves the switch. */}
+          <div className="field field--row-across upload-options__wide">
+            <label htmlFor="locked">Access password</label>
+            <div className="field__with-action">
               <Input
                 id="access-key"
                 type="password"
                 autoComplete="off"
-                required
-                aria-invalid={passwordError ? true : undefined}
+                disabled={!locked}
+                aria-label="Access password"
+                placeholder={`At least ${MIN_KEY_LENGTH} characters`}
                 value={accessKey}
                 onChange={(event) => {
                   setAccessKey(event.target.value)
                   if (passwordError) setPasswordError(null)
                 }}
+                aria-invalid={passwordError ? true : undefined}
               />
-            </Field>
-          ) : null}
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                disabled={!locked}
+                onClick={() => { setAccessKey(generateKey()); setPasswordError(null) }}
+              >
+                Generate
+              </Button>
+            </div>
+            <Switch id="locked" checked={locked} onCheckedChange={(value) => { setLocked(value); setPasswordError(null) }} />
+          </div>
+          {passwordError ? <p className="field__error" role="alert">{passwordError}</p> : null}
           {site.auth === "header" ? (
             <Field label="API key" htmlFor="api-key" hint="This instance takes uploads only with a key." className="upload-options__wide">
               <Input

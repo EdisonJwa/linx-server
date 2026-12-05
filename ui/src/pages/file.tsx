@@ -10,7 +10,7 @@ import { Field } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { Switch } from "@/components/ui/switch"
 import { Textarea } from "@/components/ui/textarea"
-import { ApiError, askBrowserAuth, deleteFile, keyTooShort, MIN_KEY_LENGTH, pasteText, type UploadResult } from "@/lib/api"
+import { ApiError, askBrowserAuth, deleteFile, generateKey, keyTooShort, MIN_KEY_LENGTH, pasteText, type UploadResult } from "@/lib/api"
 import { expiryDate, expiryWords } from "@/lib/format"
 import { demoteHeadings } from "@/lib/html"
 import { ToolPage } from "@/components/tool-page"
@@ -233,23 +233,18 @@ function CopyForm({ site, file }: { site: Site; file: FileInfo }) {
             </div>
 
             <div className="paste__access">
-              <Field row label="Access password" htmlFor="copy-locked">
-                <Switch id="copy-locked" checked={locked} onCheckedChange={(value) => { setLocked(value); setError(null) }} />
-              </Field>
-              {locked ? (
-                <Field
-                  label="Password"
-                  htmlFor="copy-access-key"
-                  hint={file.protected
-                    ? `This file is protected, so the copy is too. Write a password of at least ${MIN_KEY_LENGTH} characters for it, or turn the access password off to make the copy public. It does not encrypt what is stored.`
-                    : `At least ${MIN_KEY_LENGTH} characters. Limits who can open the copy; it does not encrypt it.`}
-                  error={fieldError("password")}
-                >
+              {/* one row: the label, the password it opens, the switch; the field is always
+                  there (disabled until the switch is on), so the switch cannot move */}
+              <div className="field field--row-across">
+                <label htmlFor="copy-locked">Access password</label>
+                <div className="field__with-action">
                   <Input
                     id="copy-access-key"
                     type="password"
                     autoComplete="off"
-                    required
+                    disabled={!locked}
+                    aria-label="Access password"
+                    placeholder={`At least ${MIN_KEY_LENGTH} characters`}
                     value={accessKey}
                     onChange={(event) => {
                       setAccessKey(event.target.value)
@@ -257,8 +252,25 @@ function CopyForm({ site, file }: { site: Site; file: FileInfo }) {
                     }}
                     aria-invalid={error?.field === "password" ? true : undefined}
                   />
-                </Field>
-              ) : null}
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    disabled={!locked}
+                    onClick={() => {
+                      setAccessKey(generateKey())
+                      clear("password")
+                    }}
+                  >
+                    Generate
+                  </Button>
+                </div>
+                <Switch id="copy-locked" checked={locked} onCheckedChange={(value) => { setLocked(value); setError(null) }} />
+              </div>
+              {error?.field === "password" ? <p className="field__error" role="alert">{error.message}</p> : null}
+              <p className="field__hint">{file.protected
+                ? `This file is protected, so the copy is too: write a password of at least ${MIN_KEY_LENGTH} characters, or turn the access password off to make the copy public.`
+                : "Limits who can open the copy; it does not encrypt it."}</p>
             </div>
           </div>
         </form>

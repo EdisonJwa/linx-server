@@ -35,6 +35,21 @@ export function keyTooShort(key: string): boolean {
   return key !== "" && [...key].length < MIN_KEY_LENGTH
 }
 
+/**
+ * A password for an access-protected file: 24 characters from an alphabet
+ * without look-alikes (no 0/O, 1/l/I), drawn from the browser's CSPRNG.
+ * Long enough that guessing it is not the way in, and easy to read aloud or
+ * type from a note.
+ */
+export function generateKey(length = 24): string {
+  const alphabet = "abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+  const bytes = new Uint32Array(length)
+  crypto.getRandomValues(bytes)
+  let key = ""
+  for (const b of bytes) key += alphabet[b % alphabet.length]
+  return key
+}
+
 export type UploadResult = {
   url: string
   directUrl: string

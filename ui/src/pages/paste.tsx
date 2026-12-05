@@ -6,7 +6,7 @@ import { Field } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { Switch } from "@/components/ui/switch"
 import { Textarea } from "@/components/ui/textarea"
-import { ApiError, askBrowserAuth, keyTooShort, MIN_KEY_LENGTH, pasteText, type UploadResult } from "@/lib/api"
+import { ApiError, askBrowserAuth, generateKey, keyTooShort, MIN_KEY_LENGTH, pasteText, type UploadResult } from "@/lib/api"
 import { bytes, expiryWords } from "@/lib/format"
 import type { TextKind } from "@/lib/detect"
 import { ToolPage } from "@/components/tool-page"
@@ -179,16 +179,19 @@ export function PastePage({ site }: { site: Site }) {
             </div>
 
             <div className="paste__access">
-              <Field row label="Access password" htmlFor="paste-locked">
-                <Switch id="paste-locked" checked={locked} onCheckedChange={(value) => { setLocked(value); setError(null) }} />
-              </Field>
-              {locked ? (
-                <Field label="Password" htmlFor="paste-access-key" hint={`At least ${MIN_KEY_LENGTH} characters. Limits who can open the paste; it does not encrypt it.`} error={fieldError("password")}>
+              {/* one row: the label, the password it opens, the switch; the row is the control
+                  height, and the field is always there (disabled until the switch is on), so
+                  turning the switch on never moves the switch */}
+              <div className="field field--row-across">
+                <label htmlFor="paste-locked">Access password</label>
+                <div className="field__with-action">
                   <Input
                     id="paste-access-key"
                     type="password"
                     autoComplete="off"
-                    required
+                    disabled={!locked}
+                    aria-label="Access password"
+                    placeholder={`At least ${MIN_KEY_LENGTH} characters`}
                     value={accessKey}
                     onChange={(event) => {
                       setAccessKey(event.target.value)
@@ -196,8 +199,20 @@ export function PastePage({ site }: { site: Site }) {
                     }}
                     aria-invalid={error?.field === "password" ? true : undefined}
                   />
-                </Field>
-              ) : null}
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    disabled={!locked}
+                    onClick={() => { setAccessKey(generateKey()); setError(null) }}
+                  >
+                    Generate
+                  </Button>
+                </div>
+                <Switch id="paste-locked" checked={locked} onCheckedChange={(value) => { setLocked(value); setError(null) }} />
+              </div>
+              {fieldError("password") ? <p className="field__error" role="alert">{fieldError("password")}</p> : null}
+              <p className="field__hint">Limits who can open the paste; it does not encrypt it.</p>
             </div>
           </div>
 

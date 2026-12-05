@@ -1,7 +1,7 @@
 // node --test src/lib/api.test.ts
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { ApiError, askBrowserAuth, deleteFile, keyTooShort, MIN_KEY_LENGTH, uploadRemote } from "./api.ts"
+import { ApiError, askBrowserAuth, deleteFile, generateKey, keyTooShort, MIN_KEY_LENGTH, uploadRemote } from "./api.ts"
 import type { Site } from "./state.ts"
 
 const site: Site = {
@@ -225,4 +225,15 @@ test("a chosen key must be at least eight characters, an empty one is fine", () 
   assert.equal(keyTooShort("12345678"), false)
   // counted in characters, not bytes: an eight-letter word with an accent still passes
   assert.equal(keyTooShort("pässwörd"), false)
+})
+
+test("a generated key is long, from the safe alphabet, and different each time", () => {
+  const alphabet = "abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+  const first = generateKey()
+  assert.equal(first.length, 24)
+  for (const c of first) assert.ok(alphabet.includes(c), `${c} is outside the alphabet`)
+  // no look-alikes: 0/O, 1/l/I would make a key read aloud wrong
+  for (const c of "0O1lI") assert.ok(!first.includes(c))
+  assert.notEqual(first, generateKey())
+  assert.equal(generateKey(8).length, 8)
 })
