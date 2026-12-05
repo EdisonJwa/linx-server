@@ -1,0 +1,75 @@
+{
+  "index.html": {
+    "file": "app/index-CR_kl8MA.js",
+    "name": "index",
+    "src": "index.html",
+    "isEntry": true,
+    "dynamicImports": [
+      "node_modules/highlight.js/es/common.js",
+      "src/lib/detect.ts"
+    ],
+    "css": [
+      "app/index-CrFB6p6T.css"
+    ],
+    "assets": [
+      "app/host-grotesk-latin-ext-wght-normal-B8jkyusk.woff2",
+      "app/host-grotesk-latin-wght-normal-CBa0fl4q.woff2",
+      "app/jetbrains-mono-cyrillic-ext-wght-normal-EocZY2iu.woff2",
+      "app/jetbrains-mono-cyrillic-wght-normal-D73BlboJ.woff2",
+      "app/jetbrains-mono-greek-wght-normal-Bw9x6K1M.woff2",
+      "app/jetbrains-mono-vietnamese-wght-normal-Bt-aOZkq.woff2",
+      "app/jetbrains-mono-latin-ext-wght-normal-DBQx-q_a.woff2",
+      "app/jetbrains-mono-latin-wght-normal-B9CIFXIH.woff2"
+    ]
+  },
+  "node_modules/@fontsource-variable/host-grotesk/files/host-grotesk-latin-ext-wght-normal.woff2": {
+    "file": "app/host-grotesk-latin-ext-wght-normal-B8jkyusk.woff2",
+    "src": "node_modules/@fontsource-variable/host-grotesk/files/host-grotesk-latin-ext-wght-normal.woff2"
+  },
+  "node_modules/@fontsource-variable/host-grotesk/files/host-grotesk-latin-wght-normal.woff2": {
+    "file": "app/host-grotesk-latin-wght-normal-CBa0fl4q.woff2",
+    "src": "node_modules/@fontsource-variable/host-grotesk/files/host-grotesk-latin-wght-normal.woff2"
+  },
+  "node_modules/@fontsource-variable/jetbrains-mono/files/jetbrains-mono-cyrillic-ext-wght-normal.woff2": {
+    "file": "app/jetbrains-mono-cyrillic-ext-wght-normal-EocZY2iu.woff2",
+    "src": "node_modules/@fontsource-variable/jetbrains-mono/files/jetbrains-mono-cyrillic-ext-wght-normal.woff2"
+  },
+  "node_modules/@fontsource-variable/jetbrains-mono/files/jetbrains-mono-cyrillic-wght-normal.woff2": {
+    "file": "app/jetbrains-mono-cyrillic-wght-normal-D73BlboJ.woff2",
+    "src": "node_modules/@fontsource-variable/jetbrains-mono/files/jetbrains-mono-cyrillic-wght-normal.woff2"
+  },
+  "node_modules/@fontsource-variable/jetbrains-mono/files/jetbrains-mono-greek-wght-normal.woff2": {
+    "file": "app/jetbrains-mono-greek-wght-normal-Bw9x6K1M.woff2",
+    "src": "node_modules/@fontsource-variable/jetbrains-mono/files/jetbrains-mono-greek-wght-normal.woff2"
+  },
+  "node_modules/@fontsource-variable/jetbrains-mono/files/jetbrains-mono-latin-ext-wght-normal.woff2": {
+    "file": "app/jetbrains-mono-latin-ext-wght-normal-DBQx-q_a.woff2",
+    "src": "node_modules/@fontsource-variable/jetbrains-mono/files/jetbrains-mono-latin-ext-wght-normal.woff2"
+  },
+  "node_modules/@fontsource-variable/jetbrains-mono/files/jetbrains-mono-latin-wght-normal.woff2": {
+    "file": "app/jetbrains-mono-latin-wght-normal-B9CIFXIH.woff2",
+    "src": "node_modules/@fontsource-variable/jetbrains-mono/files/jetbrains-mono-latin-wght-normal.woff2"
+  },
+  "node_modules/@fontsource-variable/jetbrains-mono/files/jetbrains-mono-vietnamese-wght-normal.woff2": {
+    "file": "app/jetbrains-mono-vietnamese-wght-normal-Bt-aOZkq.woff2",
+    "src": "node_modules/@fontsource-variable/jetbrains-mono/files/jetbrains-mono-vietnamese-wght-normal.woff2"
+  },
+  "node_modules/highlight.js/es/common.js": {
+    "file": "app/common-CprqqfzR.js",
+    "name": "common",
+    "src": "node_modules/highlight.js/es/common.js",
+    "isDynamicEntry": true,
+    "imports": [
+      "index.html"
+    ]
+  },
+  "src/lib/detect.ts": {
+    "file": "app/detect-D92ZDCnN.js",
+    "name": "detect",
+    "src": "src/lib/detect.ts",
+    "isDynamicEntry": true,
+    "imports": [
+      "node_modules/highlight.js/es/common.js"
+    ]
+  }
+}
