@@ -1,3 +1,7 @@
+# The image build reads Dockerfile and the entrypoint as shell text: CRLF after a
+# line-continuation backslash breaks the RUN. Dockerfile and its scripts stay LF.
+Dockerfile text eol=lf
+
 # The container entrypoint runs under /bin/sh in the image: CRLF would make it
 # fail with "no such file or directory" on the shebang line.
 docker-entrypoint.sh text eol=lf
