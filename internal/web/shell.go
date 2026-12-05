@@ -6,7 +6,7 @@ import (
 )
 
 const shellSource = `<!doctype html>
-<html lang="en" data-type="software" data-radius="sharp" data-buttons="pill" data-motion>
+<html lang="en" data-type="software" data-radius="sharp" data-buttons="pill" data-motion{{if .Theme}} data-theme="{{.Theme}}"{{end}}>
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -21,7 +21,7 @@ const shellSource = `<!doctype html>
     {{if .OGURL}}<meta property="og:url" content="{{.OGURL}}">
     {{end}}<meta name="twitter:card" content="summary_large_image">
     <link rel="icon" href="{{.Site.Path}}favicon.svg" type="image/svg+xml">
-    <meta name="theme-color" content="#ffffff">
+    {{if eq .Theme "dark"}}<meta name="theme-color" content="#141618">{{else if eq .Theme "light"}}<meta name="theme-color" content="#ffffff">{{else}}<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)"><meta name="theme-color" content="#141618" media="(prefers-color-scheme: dark)">{{end}}
     <meta name="site-kind" content="software">
     <meta name="page-type" content="software">
     <link rel="stylesheet" href="{{.Site.Path}}assets/system.css">
@@ -242,6 +242,9 @@ type View struct {
 	Description  string
 	OGImage      string
 	OGURL        string
+	// Theme is the visitor's stored choice ("light" or "dark"); empty means
+	// the system's, which the palette follows through prefers-color-scheme.
+	Theme string
 	Site         Site
 	Kind         string
 	Page         any

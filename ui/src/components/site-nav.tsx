@@ -1,5 +1,7 @@
-import { useEffect, useRef } from "react"
+import { useEffect, useRef, useState } from "react"
+import { SunIcon, MoonIcon, MonitorIcon } from "lucide-react"
 import { isNavCurrent, type Page, type Site } from "@/lib/state"
+import { applyTheme, nextTheme, resolvedTheme, storedTheme, type Theme } from "@/lib/theme"
 
 // The page's one fixed header (assets/system.css .nav), dealt nav-centre: the name on the left line,
 // the words in the middle of the bar, the one main action on the right line. On a phone the words go
@@ -8,6 +10,18 @@ import { isNavCurrent, type Page, type Site } from "@/lib/state"
 export function SiteNav({ site, page }: { site: Site; page: Page }) {
   const headerRef = useRef<HTMLElement | null>(null)
   const onHome = page.kind === "home"
+  // the theme the visitor chose ("system" follows the OS) and the one on screen now
+  const [theme, setTheme] = useState<Theme>(() => storedTheme())
+  const [shown, setShown] = useState<Theme>(() => resolvedTheme())
+
+  // While the choice is "system", a change of the OS setting changes the page at once.
+  useEffect(() => {
+    const query = window.matchMedia("(prefers-color-scheme: dark)")
+    const sync = () => setShown(resolvedTheme())
+    sync()
+    query.addEventListener("change", sync)
+    return () => query.removeEventListener("change", sync)
+  }, [theme])
   // The front page is the upload itself, so the bar does not repeat that action there. Elsewhere
   // the action leads back to it; an instance that takes keys only as a header sends the upload
   // page to the API page, so its action leads there under that name instead.
@@ -83,6 +97,22 @@ export function SiteNav({ site, page }: { site: Site; page: Page }) {
           ))}
         </nav>
         <div className="nav__actions">
+          {/* One button that walks system -> light -> dark; its label says the next step and its
+              icon the one on screen. It sits before the main action, never beside the words. */}
+          <button
+            type="button"
+            className="btn btn--ghost btn--icon nav__theme"
+            aria-label={theme === "system" ? `Theme: the system's (${shown}). Switch to light.` : theme === "light" ? "Theme: light. Switch to dark." : "Theme: dark. Follow the system."}
+            title={theme === "system" ? `Follows the system (${shown})` : theme === "light" ? "Light" : "Dark"}
+            onClick={() => {
+              const choice = nextTheme(theme)
+              applyTheme(choice)
+              setTheme(choice)
+              setShown(resolvedTheme())
+            }}
+          >
+            {shown === "dark" ? <MoonIcon aria-hidden="true" /> : theme === "system" ? <MonitorIcon aria-hidden="true" /> : <SunIcon aria-hidden="true" />}
+          </button>
           {action ? <a className="btn btn--primary" href={action.href}>{action.label}</a> : null}
         </div>
         <button className="nav__toggle" type="button" aria-expanded="false" aria-controls="site-links" aria-label="Menu">

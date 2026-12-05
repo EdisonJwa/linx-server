@@ -442,10 +442,15 @@ Interface and pages:
 - Every page carries Open Graph tags and a link-preview picture,
   `share.jpg` (a still of the home page; replace `ui/public/share.jpg` and
   rebuild to change it).
+- The interface follows the system's light or dark theme. A control in the bar walks
+  system → light → dark; the choice is kept in a cookie, the server writes it on the
+  page before its first paint, and the no-JavaScript pages follow the system too.
 - The front page is the application itself: the upload window on one screen, with the
   instance's name in the bar and its limit above the window. The introduction, the
   how-it-works section, the feature cards and the closing pitch of the old landing page are
   gone: an instance is a tool someone deploys, not a page selling one.
+- The pages after the first end on their own content: the bar already carries the
+  instance's links, so there is no second list at the foot and no rule above it.
 - The HTML of every page is new. Scripts that read the pages' markup should
   use the JSON answers (`Accept: application/json`) or the API instead.
 - The server's code outside the handlers is in packages of its own:

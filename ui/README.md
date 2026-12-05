@@ -37,8 +37,9 @@ build never includes it.
 - `src/components/ui/` — the shadcn/ui primitives (`components.json`) on the
   design tokens: button, copy button, dialog, menu, field, input, switch,
   progress, textarea, toaster.
-- `src/lib/` — `api.ts` (the server's API from the browser), `detect.ts`
-  (reads a paste's type from its text), `html.ts`, `format.ts`, `announce.ts`.
+- `src/lib/` — `api.ts` (the server's API from the browser), `theme.ts` (the
+  light/dark choice, kept in a cookie the server reads), `detect.ts` (reads a
+  paste's type from its text), `html.ts`, `format.ts`, `announce.ts`.
 - `src/styles/components.css` — all of the app's own CSS, on the kit's tokens.
 - `public/assets/**` — the design kit, served verbatim. **Never edit these
   files**: the gate compares them byte for byte with the kit's copy.

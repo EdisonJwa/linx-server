@@ -15,3 +15,28 @@
   --display-tracking: -0.035em;
   --display-tracking-xl: -0.04em;
 }
+
+/* DARK: the same system with the ground inverted. Chosen by the stored theme
+   (src/lib/theme.ts sets data-theme on <html>) or by the system when nothing is
+   stored. Measured: ink 15.5:1 on the ground, muted text 7.5:1, the action blue
+   6.7:1, control edges 6.2:1, the off switch's track 5.9:1. */
+:root[data-theme="dark"] {
+  --p-bg: #141618; --p-surface: #1e2124; --p-ink: #ecedee; --p-muted: #a2a7ab;
+  --p-accent: #6f9bff; --p-accent-ink: #101214; --p-action: #6f9bff; --p-action-ink: #101214;
+  --p-inv-bg: #ecedee; --p-inv-surface: #dfe1e3; --p-inv-ink: #141618; --p-inv-muted: #4d5256;
+  --p-inv-accent: #141618; --p-inv-accent-ink: #ecedee; --p-inv-action: #141618; --p-inv-action-ink: #ecedee;
+}
+/* the colour the browser paints its own UI with, per theme */
+:root[data-theme="dark"] { color-scheme: dark; }
+:root { color-scheme: light; }
+
+/* no choice stored (a first visit, or JavaScript off): the system decides */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --p-bg: #141618; --p-surface: #1e2124; --p-ink: #ecedee; --p-muted: #a2a7ab;
+    --p-accent: #6f9bff; --p-accent-ink: #101214; --p-action: #6f9bff; --p-action-ink: #101214;
+    --p-inv-bg: #ecedee; --p-inv-surface: #dfe1e3; --p-inv-ink: #141618; --p-inv-muted: #4d5256;
+    --p-inv-accent: #141618; --p-inv-accent-ink: #ecedee; --p-inv-action: #141618; --p-inv-action-ink: #ecedee;
+    color-scheme: dark;
+  }
+}

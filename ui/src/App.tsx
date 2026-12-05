@@ -46,7 +46,7 @@ export function App({ state }: { state: AppState }) {
       return (
         <>
           <SiteNav site={site} page={page} />
-          <AccessPage site={site} page={page} />
+          <AccessPage page={page} />
           <Toaster />
         </>
       )
@@ -70,7 +70,7 @@ export function App({ state }: { state: AppState }) {
       return (
         <>
           <SiteNav site={site} page={page} />
-          <CustomPage site={site} name={page.name} html={page.html} />
+          <CustomPage name={page.name} html={page.html} />
           <Toaster />
         </>
       )

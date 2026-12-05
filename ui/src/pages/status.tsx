@@ -7,9 +7,9 @@ import type { AccessState, ErrorState, Site } from "@/lib/state"
 
 // A file behind an access password. The form is a plain one: it posts to the server, which opens the
 // file for this browser or comes back here with the reason it did not.
-export function AccessPage({ site, page }: { site: Site; page: AccessState }) {
+export function AccessPage({ page }: { page: AccessState }) {
   return (
-    <ToolPage site={site} narrow>
+    <ToolPage narrow>
       <div className="card access">
         <span className="access__icon" aria-hidden="true"><LockIcon /></span>
         <h1 className="t-h3">{page.name} needs a password</h1>
@@ -47,7 +47,7 @@ const ERROR_LINE: Record<number, string> = {
 
 export function ErrorPage({ page, site }: { page: ErrorState; site: Site }) {
   return (
-    <ToolPage site={site} narrow>
+    <ToolPage narrow>
       <div className="error">
         <p className="error__code">{page.status}</p>
         <h1 className="t-h2">{page.title}</h1>

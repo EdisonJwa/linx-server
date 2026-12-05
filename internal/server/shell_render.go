@@ -79,6 +79,7 @@ func renderPage(w http.ResponseWriter, r *http.Request, status int, page any, vi
 	view.Kind = pageKind(page)
 	view.OGImage = Config.SitePath + "share.jpg"
 	view.OGURL = pageURL(r, page)
+	view.Theme = themeCookie(r)
 
 	entry := uiWebFiles().entry()
 	view.EntryModule = entry.File
@@ -108,4 +109,18 @@ func renderPage(w http.ResponseWriter, r *http.Request, status int, page any, vi
 	w.WriteHeader(status)
 	_, _ = w.Write(document)
 	return nil
+}
+
+// themeCookie is the visitor's stored theme choice: "light" or "dark" from
+// the cookie the interface writes, empty for anything else (the system's
+// choice, which the palette follows through prefers-color-scheme).
+func themeCookie(r *http.Request) string {
+	cookie, err := r.Cookie("linx-theme")
+	if err != nil {
+		return ""
+	}
+	if cookie.Value == "light" || cookie.Value == "dark" {
+		return cookie.Value
+	}
+	return ""
 }

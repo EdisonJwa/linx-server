@@ -31,7 +31,7 @@ export function FilePage({ site, file }: { site: Site; file: FileInfo }) {
   const address = (path: string) => new URL(path, site.url).href
 
   return (
-    <ToolPage site={site} current="file">
+    <ToolPage>
         <header className="file-head">
           <h1 className="file-name">{title}</h1>
           {deleted ? (

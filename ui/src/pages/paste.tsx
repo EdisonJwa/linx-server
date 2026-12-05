@@ -93,7 +93,7 @@ export function PastePage({ site }: { site: Site }) {
   const hint = typeHint(typeChoice, content.trim() ? guess : null)
 
   return (
-    <ToolPage site={site} current="paste">
+    <ToolPage>
         <form className="paste__form" onSubmit={(event) => void submit(event)} noValidate>
           <header className="section-head paste__head">
             <h1>Write a paste</h1>

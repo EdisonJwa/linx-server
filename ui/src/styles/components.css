@@ -16,6 +16,9 @@
 .btn--icon { width: var(--btn-h); padding: 0; }
 .btn--icon.btn--sm { width: var(--btn-h-sm); }
 .btn--icon > svg { width: var(--icon); height: var(--icon); }
+/* the bar pads its buttons for a label; the theme control is an icon only, so that padding is
+   off (with it, the 48px button had no content box left and the icon measured 0 wide) */
+.nav__actions > .nav__theme { padding-inline: 0; width: var(--btn-h); }
 /* the menu's button reads as a control on the page's ground (a drawn edge, not a ghost), and takes a
    thumb's target on a phone */
 .menu-trigger { border: 1px solid var(--line); background: var(--bg); }
@@ -238,7 +241,7 @@ body .dialog .dialog__close.btn { position: absolute; top: var(--s-3); right: va
 /* a tool page's foot: the kit's closing footer cut to one line of the instance's links. The kit sets
    its heights and a two-row grid on footer.closing and its wrap; the fuller selector here is the one
    that lets the page end on its own content */
-.footer.closing.tool-foot { height: auto; min-height: 0; padding-block: var(--s-6) var(--s-8); border-top: 1px solid var(--line); }
+.footer.closing.tool-foot { height: auto; min-height: 0; padding-block: var(--s-6) var(--s-8); border-top: 0; }
 .footer.closing.tool-foot > .wrap { display: block; height: auto; }
 .tool-foot__links { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--s-6); font-size: var(--t-small); }
 .tool-foot__links a { display: inline-flex; align-items: center; min-height: 24px; color: var(--muted); text-decoration: none; }
@@ -419,10 +422,13 @@ body .dialog .dialog__close.btn { position: absolute; top: var(--s-3); right: va
    and the switch share the first line, the field takes the second. The row keeps one height in
    both states, so the switch still does not move. */
 @container (max-width: 420px) {
-  .field--row-across { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "label switch" "field field"; gap: var(--s-2) var(--s-3); }
-  .field--row-across > label { grid-area: label; }
-  .field--row-across > .field__with-action { grid-area: field; }
-  .field--row-across > .switch { grid-area: switch; }
+  .field--row-across { grid-template-columns: minmax(0, 1fr) auto; gap: var(--s-2) var(--s-3); }
+  .field--row-across > label { grid-row: 1; grid-column: 1; }
+  .field--row-across > .switch { grid-row: 1; grid-column: 2; }
+  .field--row-across > .field__with-action { grid-row: 2; grid-column: 1 / -1; }
+  /* the window's own options rule turns every .field into a flex row in a narrow window; the
+     access row stays a grid, because its three parts are placed by row and column above */
+  .upload-options > .field.field--row-across { display: grid; }
 }
 
 @media (min-width: 1024px) {

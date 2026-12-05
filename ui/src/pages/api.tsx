@@ -40,7 +40,7 @@ export function ApiPage({ site }: { site: Site }) {
   )
 
   return (
-    <ToolPage site={site} current="api">
+    <ToolPage>
       <div className="api-layout">
         <nav className="api-index" aria-label="On this page">
           <p className="api-index__title">On this page</p>
@@ -146,11 +146,11 @@ function Code({ children, label, copyName, wrap = false }: { children: string; l
   )
 }
 
-export function CustomPage({ site, name, html }: { site: Site; name: string; html: string }) {
+export function CustomPage({ name, html }: { name: string; html: string }) {
   // The server rendered this page's markdown and sanitized it (bluemonday). The page owns its one
   // h1: the document's authored title becomes it, and every other heading steps down under it.
   return (
-    <ToolPage site={site} current="custom" name={name}>
+    <ToolPage>
       <article className="prose" dangerouslySetInnerHTML={{ __html: customPageHtml(html, name) }} />
     </ToolPage>
   )
