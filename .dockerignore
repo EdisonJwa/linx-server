@@ -1,0 +1,19 @@
+# Keep the build context to what the build actually needs.
+
+# Host state and CI configuration never belong in the image.
+.git
+.github
+
+# Internal notes.
+plans
+
+# Documentation, at the root and below it; the build needs none of it.
+*.md
+**/*.md
+
+# The web interface's dependencies are installed in the image, and its build
+# is made there from the source: the copy in ui/dist is not what the image ships.
+ui/node_modules
+ui/dist
+# The design kit's local history (design reviews, waivers), never shipped.
+ui/.taste-skill

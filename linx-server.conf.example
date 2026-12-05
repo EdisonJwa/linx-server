@@ -1,12 +1,54 @@
+# linx-server: a commented example configuration.
+#
+# Use it with:  linx-server -config linx-server.conf
+# Every key is a command-line flag; dashes and case do not matter in a key
+# (force-random-filename, forceRandomFilename and forcerandomfilename are the
+# same setting), and a flag given on the command line wins over the file.
+# A '#' or a ';' after whitespace starts a comment. Quote a value that itself
+# contains '#', ';' or '=':  contentsecuritypolicy = "default-src 'self'; ..."
 
 bind = 127.0.0.1:8080
 sitename = myLinx
+# The public address, with its path when the instance is served under one
+# (https://example.org/linx/).
 siteurl = https://mylinx.example.org/
+# The path files are served from directly: <siteurl><selifpath><name>.
 selifpath = s
 maxsize = 4294967296
 maxexpiry = 86400
 allowhotlink = true
-remoteuploads = true
-nologs = true
+
+# HTTPS. TLS 1.3 is the minimum and the post-quantum key exchange X25519MLKEM768
+# is preferred by default; "require" refuses clients that cannot use it, and
+# tlsminversion = 1.2 lets TLS 1.2 clients in (a TLS 1.2 connection has no
+# post-quantum key exchange).
+# certfile = /etc/linx-server/cert.pem
+# keyfile = /etc/linx-server/key.pem
+# tlsminversion = 1.3
+# tlspostquantum = prefer
+
+# API keys. With authfile set, uploads and deletions need a key: the
+# Linx-Api-Key header, or the password of HTTP Basic auth when basicauth is
+# set. Create a key with linx-genkey; one key per line.
+# authfile = /etc/linx-server/authfile
+# basicauth = false
+
+# Remote uploads: when enabled, GET /upload?url=<url> makes the server fetch an
+# arbitrary URL and store the response, so it turns the server into an SSRF
+# client for anyone who can reach that route. Keep it off unless you mean it.
+remoteuploads = false
+# With remoteuploads enabled, require this key file for /upload?url= requests
+# (the Linx-Remote-Key header). Without it that route is anonymous.
+# remoteauthfile = /etc/linx-server/remoteauthfile
+# Let a remote upload fetch private, loopback and link-local addresses.
+# false keeps outbound fetches to publicly routable addresses.
+# remoteuploadsallowprivate = false
+# Timeout in seconds for the outbound fetch of a remote upload.
+# remoteuploadtimeout = 600
+
+nologs = false
 force-random-filename = false
+# How often a background pass removes expired files (minutes). 0 cleans a file
+# only when it is requested. A file stored without metadata is left alone for
+# an hour before it counts as an orphan.
 cleanup-every-minutes = 5

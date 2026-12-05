@@ -6,6 +6,7 @@ After=network.target
 User=linx
 Group=linx
 ExecStart=/usr/bin/linx-server
+Restart=on-failure
 
 [Install]
 WantedBy=multi-user.target

@@ -1,60 +1,138 @@
 name: buildx
 
+# Every trigger runs the test job. Only a v* tag push reaches the docker job.
+# That job builds once and pushes what it built, so the published image is
+# exactly the artifact the pipeline produced (no gate build, then rebuild).
+
 on:
+  pull_request:
   push:
+    branches:
+      - '**'
     tags:
       - 'v*'
 
+# Least privilege: the workflow only reads the repository. The registry
+# credentials are the DOCKER_USERNAME/DOCKER_PASSWORD secrets, not this token.
+permissions:
+  contents: read
+
+# The image to publish. A fork sets its own with a repository variable named
+# DOCKER_IMAGE (Settings > Secrets and variables > Actions > Variables).
+env:
+  DOCKER_IMAGE: ${{ vars.DOCKER_IMAGE || 'edisonjwa/linx-server' }}
+  DOCKER_PLATFORMS: linux/amd64,linux/arm/v6,linux/arm/v7,linux/arm64/v8,linux/386
+
 jobs:
-  buildx:
+  test:
+    name: vet and test
     runs-on: ubuntu-latest
     steps:
-      -
-        name: Checkout
-        uses: actions/checkout@v2
-      -
-        name: Prepare
-        id: prepare
-        run: |
-          DOCKER_IMAGE=andreimarcu/linx-server
-          DOCKER_PLATFORMS=linux/amd64,linux/arm/v6,linux/arm/v7,linux/arm64/v8,linux/386
-          VERSION=version-${GITHUB_REF#refs/tags/v}
-          TAGS="--tag ${DOCKER_IMAGE}:${VERSION} --tag ${DOCKER_IMAGE}:latest"
+      # Actions are pinned to full commit SHAs; mutable major tags are not used.
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
-          echo ::set-output name=docker_image::${DOCKER_IMAGE}
-          echo ::set-output name=version::${VERSION}
-          echo ::set-output name=buildx_args::--platform ${DOCKER_PLATFORMS} \
-            --build-arg VERSION=${VERSION} \
-            --build-arg BUILD_DATE=$(date -u +'%Y-%m-%dT%H:%M:%SZ') \
-            --build-arg VCS_REF=${GITHUB_SHA::8} \
-            ${TAGS} --file Dockerfile .
-      -
-        name: Set up Docker Buildx
-        uses: crazy-max/ghaction-docker-buildx@v3
-      -
-        name: Docker Buildx (build)
+      # The Go binary embeds the web interface's build (ui/dist). It is built
+      # here from the source, so the Go tests below run against what the
+      # interface's source produces, and the copy kept in ui/dist is never
+      # what is tested.
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          # keep in sync with the node image pinned in the Dockerfile
+          node-version: '26'
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+
+      - name: Build and test the web interface
+        working-directory: ui
         run: |
-          docker buildx build --output "type=image,push=false" ${{ steps.prepare.outputs.buildx_args }}
-      -
-        name: Docker Login
-        if: success()
-        env:
-          DOCKER_USERNAME: ${{ secrets.DOCKER_USERNAME }}
-          DOCKER_PASSWORD: ${{ secrets.DOCKER_PASSWORD }}
+          npm ci
+          npm run lint
+          npm run build
+          npm test
+
+      - name: The interface's entry module exists
         run: |
-          echo "${DOCKER_PASSWORD}" | docker login --username "${DOCKER_USERNAME}" --password-stdin
-      -
-        name: Docker Buildx (push)
-        if: success()
+          entry="$(node -e 'console.log(require("./ui/dist/.vite/manifest.json")["index.html"].file)')"
+          echo "entry module: ${entry}"
+          test -f "ui/dist/${entry}"
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          # keep in sync with the golang image pinned in the Dockerfile
+          go-version: '1.27.x'
+
+      - name: go vet
+        run: go vet ./...
+
+      - name: go test
+        run: go test ./...
+
+  docker:
+    name: build and publish
+    needs: test
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Compute image metadata
+        id: meta
         run: |
-          docker buildx build --output "type=image,push=true" ${{ steps.prepare.outputs.buildx_args }}
-      -
-        name: Docker Check Manifest
-        if: always()
+          echo "version=version-${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+          echo "build_date=$(date -u +'%Y-%m-%dT%H:%M:%SZ')" >> "$GITHUB_OUTPUT"
+          echo "vcs_ref=${GITHUB_SHA::8}" >> "$GITHUB_OUTPUT"
+
+      - name: Log in to Docker Hub
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: ${{ secrets.DOCKER_USERNAME }}
+          password: ${{ secrets.DOCKER_PASSWORD }}
+          # replaces the old "Clear" step: log out when the job ends
+          logout: true
+
+      # One build that pushes: there is no second build to diverge from the
+      # first, so the pushed image is the artifact this run produced.
+      - name: Build and push
+        id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: ./Dockerfile
+          platforms: ${{ env.DOCKER_PLATFORMS }}
+          push: true
+          tags: |
+            ${{ env.DOCKER_IMAGE }}:${{ steps.meta.outputs.version }}
+            ${{ env.DOCKER_IMAGE }}:latest
+          build-args: |
+            VERSION=${{ steps.meta.outputs.version }}
+            BUILD_DATE=${{ steps.meta.outputs.build_date }}
+            VCS_REF=${{ steps.meta.outputs.vcs_ref }}
+
+      # Read the published manifest back with buildx itself instead of running
+      # the unversioned third-party mplatform/mquery image the old job used.
+      - name: Verify published manifest
         run: |
-          docker run --rm mplatform/mquery ${{ steps.prepare.outputs.docker_image }}:${{ steps.prepare.outputs.version }}
-      -
-        name: Clear
-        if: always()
-        run: |
-          rm -f ${HOME}/.docker/config.json
+          ref="${DOCKER_IMAGE}:${{ steps.meta.outputs.version }}"
+          digest="${{ steps.build.outputs.digest }}"
+          if [ -z "$digest" ]; then
+            echo "::error::build-push-action reported no digest for ${ref}"
+            exit 1
+          fi
+          echo "Published ${ref}@${digest}"
+          out="$(docker buildx imagetools inspect "$ref")"
+          printf '%s\n' "$out"
+          # fail unless the registry serves the digest this run built
+          printf '%s\n' "$out" | grep -F -- "$digest"
+          docker buildx imagetools inspect "${DOCKER_IMAGE}:latest"
