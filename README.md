@@ -105,7 +105,7 @@ Serving:
 | `selifpath = selif` | The path files are served from directly: `<siteurl><selifpath><filename>`. One path segment. |
 | `maxsize = 4294967296` | Maximum upload size in bytes (default 4 GiB). |
 | `maxexpiry = 86400` | Maximum expiry in seconds (default 0: no limit). |
-| `allowhotlink = true` | Serve files to pages on other sites. |
+| `allowhotlink = false` | Serve files to pages on other sites (default: off). |
 | `force-random-filename = true` | Give every upload a random name. |
 | `nologs = true` | Do not log requests. |
 | `addheader = "X-Name: value"` | Add a header to every response. May be repeated. |

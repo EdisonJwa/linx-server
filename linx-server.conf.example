@@ -16,7 +16,10 @@ siteurl = https://mylinx.example.org/
 selifpath = s
 maxsize = 4294967296
 maxexpiry = 86400
-allowhotlink = true
+# Serve files to pages on other sites. Off (the default) refuses a
+# request whose Referer is another site, so a file cannot be embedded
+# elsewhere.
+allowhotlink = false
 
 # HTTPS. TLS 1.3 is the minimum and the post-quantum key exchange X25519MLKEM768
 # is preferred by default; "require" refuses clients that cannot use it, and
