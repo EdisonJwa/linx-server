@@ -7,7 +7,10 @@
 
 # The web interface. The Go binary embeds its build (ui/dist), so the image is
 # built from the interface's source, never from the copy kept in ui/dist.
-FROM node:26-alpine@sha256:0b8e30cad39525bc7475b098af04fae90f37a981945a51bc129288087ec9129f AS ui
+# The build is platform-independent, so it runs on the builder's own platform:
+# node:26-alpine has no linux/arm/v6 or linux/386 image, and running this
+# stage under QEMU for every target is slow and pointless.
+FROM --platform=$BUILDPLATFORM node:26-alpine@sha256:0b8e30cad39525bc7475b098af04fae90f37a981945a51bc129288087ec9129f AS ui
 
 WORKDIR /src/ui
 COPY ui/package.json ui/package-lock.json ./

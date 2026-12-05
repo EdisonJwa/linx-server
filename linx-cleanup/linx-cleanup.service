@@ -3,10 +3,13 @@ Description=Self-hosted file/code/media sharing (expired files cleanup)
 After=network.target
 
 [Service]
+Type=oneshot
 User=linx
 Group=linx
-ExecStart=/usr/bin/linx-cleanup
-WorkingDirectory=/srv/linx/
+# The same persistent state linx-server uses, created and owned by systemd.
+StateDirectory=linx
+WorkingDirectory=/var/lib/linx
+ExecStart=/usr/bin/linx-cleanup -filespath=/var/lib/linx/files/ -metapath=/var/lib/linx/meta/
 
 [Install]
 WantedBy=multi-user.target

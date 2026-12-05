@@ -8,8 +8,9 @@ If you'd like to automatically clean up files that have expired, you can use the
 of scheduled task. The server can also do it itself with
 `-cleanup-every-minutes`.
 
-You should be careful to ensure that only one instance of `linx-cleanup` runs at
-a time to avoid unexpected behavior. It does not implement any type of locking.
+Cleanup acquires the same per-file lock as the local server and rechecks the
+metadata before deleting. The example systemd units share `/var/lib/linx`.
+The timer runs after boot and at each hour.
 
 The pass removes a file whose time is up together with its metadata, and a
 file stored without any metadata once that file is an hour old (so an upload

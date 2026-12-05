@@ -2,7 +2,9 @@
 Description=Run linx-cleanup every hour
 
 [Timer]
-OnUnitActiveSec=1h 
+OnBootSec=15min
+OnCalendar=hourly
+Persistent=true
 
 [Install]
 WantedBy=timers.target

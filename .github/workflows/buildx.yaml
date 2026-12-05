@@ -54,6 +54,22 @@ jobs:
           npm run build
           npm test
 
+      # ui/dist is committed because the binary embeds it, but the tests above
+      # run against a fresh build. If a change under ui/src or ui/public was
+      # not built and committed, a plain `go build` would ship the stale copy.
+      # --untracked-files=all catches a new hashed chunk, and --ignored makes
+      # the check fail if repository settings hide a build file from git
+      # instead of committing it.
+      - name: The committed interface build is current
+        run: |
+          changes="$(git status --porcelain --untracked-files=all --ignored -- ui/dist)"
+          if [ -n "$changes" ]; then
+            printf '%s\n' "$changes"
+            echo "::error::ui/dist is stale or missing; run 'npm run build' in ui/ and commit the result."
+            exit 1
+          fi
+          echo "ui/dist matches the production build"
+
       - name: The interface's entry module exists
         run: |
           entry="$(node -e 'console.log(require("./ui/dist/.vite/manifest.json")["index.html"].file)')"

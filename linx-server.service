@@ -5,7 +5,11 @@ After=network.target
 [Service]
 User=linx
 Group=linx
-ExecStart=/usr/bin/linx-server
+# Persistent, writable state shared with linx-cleanup. systemd creates
+# /var/lib/linx owned by User and keeps it across restarts.
+StateDirectory=linx
+WorkingDirectory=/var/lib/linx
+ExecStart=/usr/bin/linx-server -filespath=/var/lib/linx/files/ -metapath=/var/lib/linx/meta/
 Restart=on-failure
 NoNewPrivileges=yes
 PrivateTmp=yes

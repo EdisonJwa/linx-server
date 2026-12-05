@@ -13,6 +13,36 @@ if [ -z "$version" ]; then
     exit 1
 fi
 
+# Every release target, as GOOS/GOARCH. darwin/386 no longer exists; Darwin
+# releases are amd64 and arm64.
+targets=(
+    darwin/amd64
+    darwin/arm64
+    freebsd/amd64
+    freebsd/386
+    netbsd/arm
+    netbsd/amd64
+    netbsd/386
+    openbsd/amd64
+    openbsd/386
+    linux/arm
+    linux/arm64
+    linux/amd64
+    linux/386
+    windows/amd64
+    windows/386
+)
+
+# Check every target before building anything: an unsupported one would
+# otherwise fail partway through and leave a partial release behind.
+supported="$(go tool dist list)"
+for target in "${targets[@]}"; do
+    if ! grep -qxF -- "$target" <<< "$supported"; then
+        echo "build.sh: unsupported target $target (not reported by go tool dist list)" >&2
+        exit 1
+    fi
+done
+
 # Every linx-server binary carries the web interface (ui/dist is embedded at
 # compile time), so it is built first, from its source.
 (cd ui && npm ci && npm run build)
@@ -28,27 +58,23 @@ ldflags="-s -w -X main.version=${version} -X main.commit=${commit} -X main.build
 out="binaries/${version}"
 mkdir -p "$out"
 
-# name, package, executable suffix
+# name, package
 for tool in "linx-server-v${version}::." "linx-genkey-v${version}::linx-genkey" "linx-cleanup-v${version}::linx-cleanup"; do
     IFS=':' read -r prefix _ package <<< "${tool}"
 
-    for arch in amd64 386; do
-        GOOS=darwin   GOARCH="$arch" CGO_ENABLED=0 go build -trimpath -ldflags "$ldflags" -o "$out/${prefix}osx-$arch"      "./$package"
-    done
-    for arch in amd64 386; do
-        GOOS=freebsd GOARCH="$arch" CGO_ENABLED=0 go build -trimpath -ldflags "$ldflags" -o "$out/${prefix}freebsd-$arch" "./$package"
-    done
-    for arch in arm amd64 386; do
-        GOOS=netbsd   GOARCH="$arch" CGO_ENABLED=0 go build -trimpath -ldflags "$ldflags" -o "$out/${prefix}netbsd-$arch"   "./$package"
-    done
-    for arch in amd64 386; do
-        GOOS=openbsd  GOARCH="$arch" CGO_ENABLED=0 go build -trimpath -ldflags "$ldflags" -o "$out/${prefix}openbsd-$arch"  "./$package"
-    done
-    for arch in arm arm64 amd64 386; do
-        GOOS=linux    GOARCH="$arch" CGO_ENABLED=0 go build -trimpath -ldflags "$ldflags" -o "$out/${prefix}linux-$arch"    "./$package"
-    done
-    for arch in amd64 386; do
-        GOOS=windows  GOARCH="$arch" CGO_ENABLED=0 go build -trimpath -ldflags "$ldflags" -o "$out/${prefix}windows-$arch.exe" "./$package"
+    for target in "${targets[@]}"; do
+        GOOS="${target%%/*}"
+        GOARCH="${target#*/}"
+        os="$GOOS"
+        suffix=""
+        if [ "$GOOS" = darwin ]; then
+            os=osx
+        fi
+        if [ "$GOOS" = windows ]; then
+            suffix=".exe"
+        fi
+        GOOS="$GOOS" GOARCH="$GOARCH" CGO_ENABLED=0 go build -trimpath -ldflags "$ldflags" \
+            -o "$out/${prefix}${os}-${GOARCH}${suffix}" "./$package"
     done
 done
 

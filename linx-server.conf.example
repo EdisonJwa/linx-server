@@ -36,12 +36,11 @@ allowhotlink = false
 # authfile = /etc/linx-server/authfile
 # basicauth = false
 
-# Remote uploads: when enabled, GET /upload?url=<url> makes the server fetch an
-# arbitrary URL and store the response, so it turns the server into an SSRF
-# client for anyone who can reach that route. Keep it off unless you mean it.
+# Remote uploads let clients ask the server to fetch a URL and store the response.
+# Browser uploads use POST /upload/remote with X-Requested-With.
 remoteuploads = false
-# With remoteuploads enabled, require this key file for /upload?url= requests
-# (the Linx-Remote-Key header). Without it that route is anonymous.
+# Require this key file for remote uploads via the Linx-Remote-Key header.
+# The compatibility GET route requires configured keys as explicit headers.
 # remoteauthfile = /etc/linx-server/remoteauthfile
 # Let a remote upload fetch private, loopback and link-local addresses.
 # false keeps outbound fetches to publicly routable addresses.
