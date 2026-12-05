@@ -1,205 +1,535 @@
-# Development on this repository has been frozen.   
+# linx-server
 
-Feel free to send a pull request if you are maintaining an active fork of this project to add a link to your repository in this readme.
+Self-hosted file and paste sharing: drop a file or a paste, get one link, set
+an expiry, a deletion key or a password on it. A Go binary with the web
+interface embedded, backed by the local filesystem or an S3-compatible bucket.
 
+This is a maintained fork of [andreimarcu/linx-server](https://github.com/andreimarcu/linx-server),
+where development is frozen. It keeps the API, the configuration and the
+storage format of upstream, and replaces the interface and a large part of
+the server around them. The differences are listed under
+[Changes from upstream](#changes-from-upstream).
 
-### Active Forks
-- gabe565: [http://github.com/gabe565/linx-server](https://github.com/gabe565/linx-server)
-- ZizzyDizzyMC: [https://github.com/ZizzyDizzyMC/linx-server/](https://github.com/ZizzyDizzyMC/linx-server/)
-- Seb3thehacker: [https://github.com/Seb3thehacker/linx-server](https://github.com/Seb3thehacker/linx-server)
+## Features
 
+- A single-page interface for the browser (React, embedded in the binary), and
+  the same pages as plain HTML for a client without JavaScript.
+- Displays images, video, audio, PDF and Markdown, and code with syntax
+  highlighting.
+- Paste type detection: send `extension=auto` and the server names the file
+  from its content.
+- Per-file expiry, deletion key, access key (password) and random filenames.
+- A text or a story file can be saved as a new paste from its own page.
+- Uploads and deletions can require an API key.
+- Torrent download of any file (web seeding).
+- Local filesystem or S3-compatible storage.
+- Built-in HTTPS with TLS 1.3 as the minimum and a post-quantum key exchange
+  preferred; or plain HTTP, or FastCGI behind a proxy.
+- Installable in a domain root or in a subdirectory.
 
----
+## Getting started
 
+### Docker
 
-linx-server 
-======
-Self-hosted file/media sharing website.  
+The release workflow publishes an image when a `v*` tag is pushed, to the name
+in the repository variable `DOCKER_IMAGE` (default `edisonjwa/linx-server`).
+Until a release is published, build it yourself:
 
-### Clients
-**Official**
-- CLI: **linx-client** - [Source](https://github.com/andreimarcu/linx-client)
-
-**Unofficial**
-- Android: **LinxShare** - [Source](https://github.com/iksteen/LinxShare/) | [Google Play](https://play.google.com/store/apps/details?id=org.thegraveyard.linxshare)
-- CLI: **golinx** - [Source](https://github.com/mutantmonkey/golinx)
-
-
-### Features
-
-- Display common filetypes (image, video, audio, markdown, pdf)  
-- Display syntax-highlighted code with in-place editing
-- Documented API with keys for restricting uploads
-- Torrent download of files using web seeding
-- File expiry, deletion key, file access key, and random filename options
-
-
-### Screenshots
-<img width="730" src="https://user-images.githubusercontent.com/4650950/76579039-03c82680-6488-11ea-8e23-4c927386fbd9.png" />
-
-<img width="180" src="https://user-images.githubusercontent.com/4650950/76578903-771d6880-6487-11ea-8baf-a4a23fef4d26.png" /> <img width="180" src="https://user-images.githubusercontent.com/4650950/76578910-7be21c80-6487-11ea-9a0a-587d59bc5f80.png" /> <img width="180" src="https://user-images.githubusercontent.com/4650950/76578908-7b498600-6487-11ea-8994-ee7b6eb9cdb1.png" /> <img width="180" src="https://user-images.githubusercontent.com/4650950/76578907-7b498600-6487-11ea-8941-8f582bf87fb0.png" />
-
-
-Getting started
--------------------
-
-#### Using Docker
-1. Create directories ```files``` and ```meta``` and run ```chown -R 65534:65534 meta && chown -R 65534:65534 files``` 
-2. Create a config file (example provided in repo), we'll refer to it as __linx-server.conf__ in the following examples
-
-
-
-Example running
+```sh
+docker build -t linx-server .
+docker run --rm -p 8080:8080 \
+  -v linx-files:/data/files -v linx-meta:/data/meta \
+  linx-server -sitename=myLinx -siteurl=https://mylinx.example.org/
 ```
-docker run -p 8080:8080 -v /path/to/linx-server.conf:/data/linx-server.conf -v /path/to/meta:/data/meta -v /path/to/files:/data/files andreimarcu/linx-server -config /data/linx-server.conf
-``` 
 
-Example with docker-compose 
+The image listens on `0.0.0.0:8080` and keeps files under `/data/files` and
+metadata under `/data/meta`. Every argument after the image name is a
+command-line flag; pass `-config /data/linx-server.conf` (with the file
+mounted) to configure it from a file instead.
+
+### From source
+
+Building needs Go; the module pins the 1.27 toolchain and downloads it when
+the installed `go` command is older. The interface's build (`ui/dist`) is
+part of the repository, so Go alone is enough; Node 26 is only needed after
+a change under `ui/` (see [Development](#development)).
+
+```sh
+git clone https://github.com/EdisonJwa/linx-server.git
+cd linx-server
+go build -o linx-server .
+./linx-server -sitename=myLinx -siteurl=https://mylinx.example.org/
 ```
-version: '2.2'
-services:
-  linx-server:
-    container_name: linx-server
-    image: andreimarcu/linx-server
-    command: -config /data/linx-server.conf
-    volumes:
-      - /path/to/files:/data/files
-      - /path/to/meta:/data/meta
-      - /path/to/linx-server.conf:/data/linx-server.conf
-    network_mode: bridge
-    ports:
-      - "8080:8080"
-    restart: unless-stopped
-```
-Ideally, you would use a reverse proxy such as nginx or caddy to handle TLS certificates.
 
-#### Using a binary release
+`./linx-server -version` prints the build's version, commit and date.
 
-1. Grab the latest binary from the [releases](https://github.com/andreimarcu/linx-server/releases), then run ```go install```
-2. Run ```linx-server -config path/to/linx-server.conf```
+## Configuration
 
-  
-Usage
------
+Every setting is a command-line flag. A setting can also be written to a file
+that is passed with `-config`; see
+[linx-server.conf.example](linx-server.conf.example) for a commented one.
 
-#### Configuration
-All configuration options are accepted either as arguments or can be placed in a file as such (see example file linx-server.conf.example in repo):  
 ```ini
 bind = 127.0.0.1:8080
 sitename = myLinx
+siteurl = https://mylinx.example.org/
 maxsize = 4294967296
 maxexpiry = 86400
-# ... etc
-``` 
-...and then run ```linx-server -config path/to/linx-server.conf```    
-
-#### Options
-
-|Option|Description
-|------|-----------
-| ```bind = 127.0.0.1:8080``` | what to bind to  (default is 127.0.0.1:8080)
-| ```sitename = myLinx``` | the site name displayed on top (default is inferred from Host header)
-| ```siteurl = https://mylinx.example.org/``` | the site url (default is inferred from execution context)
-| ```selifpath = selif``` | path relative to site base url (the "selif" in mylinx.example.org/selif/image.jpg) where files are accessed directly (default: selif)
-| ```maxsize = 4294967296``` | maximum upload file size in bytes (default 4GB)
-| ```maxexpiry = 86400``` | maximum expiration time in seconds (default is 0, which is no expiry)
-| ```allowhotlink = true``` | Allow file hotlinking
-| ```contentsecuritypolicy = "..."``` | Content-Security-Policy header for pages (default is "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'self';")
-| ```filecontentsecuritypolicy = "..."``` | Content-Security-Policy header for files (default is "default-src 'none'; img-src 'self'; object-src 'self'; media-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'self';")
-| ```refererpolicy = "..."``` | Referrer-Policy header for pages (default is "same-origin")
-| ```filereferrerpolicy = "..."``` | Referrer-Policy header for files (default is "same-origin")
-| ```xframeoptions = "..." ``` | X-Frame-Options header (default is "SAMEORIGIN")
-| ```remoteuploads = true``` | (optionally) enable remote uploads (/upload?url=https://...) 
-| ```nologs = true``` | (optionally) disable request logs in stdout
-| ```force-random-filename = true``` | (optionally) force the use of random filenames
-| ```custompagespath = custom_pages/``` | (optionally) specify path to directory containing markdown pages (must end in .md) that will be added to the site navigation (this can be useful for providing contact/support information and so on). For example, custom_pages/My_Page.md will become My Page in the site navigation 
-
-
-#### Cleaning up expired files
-When files expire, access is disabled immediately, but the files and metadata
-will persist on disk until someone attempts to access them. You can set the following option to run cleanup every few minutes. This can also be done using a separate utility found the linx-cleanup directory.
-
-
-|Option|Description
-|------|-----------
-| ```cleanup-every-minutes = 5``` | How often to clean up expired files in minutes (default is 0, which means files will be cleaned up as they are accessed)
-
-
-#### Require API Keys for uploads
-
-|Option|Description
-|------|-----------
-| ```authfile = path/to/authfile``` | (optionally) require authorization for upload/delete by providing a newline-separated file of scrypted auth keys
-| ```remoteauthfile = path/to/remoteauthfile``` | (optionally) require authorization for remote uploads by providing a newline-separated file of scrypted auth keys
-| ```basicauth = true``` | (optionally) allow basic authorization to upload or paste files from browser when `-authfile` is enabled. When uploading, you will be prompted to enter a user and password - leave the user blank and use your auth key as the password
-
-A helper utility ```linx-genkey``` is provided which hashes keys to the format required in the auth files.
-
-#### Storage backends
-The following storage backends are available:
-
-|Name|Notes|Options
-|----|-----|-------
-|LocalFS|Enabled by default, this backend uses the filesystem|```filespath = files/``` -- Path to store uploads (default is files/)<br />```metapath = meta/``` -- Path to store information about uploads (default is meta/)|
-|S3|Use with any S3-compatible provider.<br> This implementation will stream files through the linx instance (every download will request and stream the file from the S3 bucket). File metadata will be stored as tags on the object in the bucket.<br><br>For high-traffic environments, one might consider using an external caching layer such as described [in this article](https://blog.sentry.io/2017/03/01/dodging-s3-downtime-with-nginx-and-haproxy.html).|```s3-endpoint = https://...``` -- S3 endpoint<br>```s3-region = us-east-1``` -- S3 region<br>```s3-bucket = mybucket``` -- S3 bucket to use for files and metadata<br>```s3-force-path-style = true``` (optional) -- force path-style addresing (e.g. https://<span></span>s3.amazonaws.com/linx/example.txt)<br><br>Environment variables to provide:<br>```AWS_ACCESS_KEY_ID``` -- the S3 access key<br>```AWS_SECRET_ACCESS_KEY ``` -- the S3 secret key<br>```AWS_SESSION_TOKEN``` (optional) -- the S3 session token|
-
-
-#### SSL with built-in server 
-|Option|Description
-|------|-----------
-| ```certfile = path/to/your.crt``` | Path to the ssl certificate (required if you want to use the https server)
-| ```keyfile = path/to/your.key``` | Path to the ssl key (required if you want to use the https server)
-
-#### Use with http proxy 
-|Option|Description
-|------|-----------
-| ```realip = true``` | let linx-server know you (nginx, etc) are providing the X-Real-IP and/or X-Forwarded-For headers.
-
-#### Use with fastcgi
-|Option|Description
-|------|-----------
-| ```fastcgi = true``` | serve through fastcgi 
-
-Deployment
-----------
-Linx-server supports being deployed in a subdirectory (ie. example.com/mylinx/) as well as on its own (example.com/).
-
-
-#### 1. Using fastcgi
-
-A suggested deployment is running nginx in front of linx-server serving through fastcgi.
-This allows you to have nginx handle the TLS termination for example.  
-An example configuration:
 ```
+
+Rules of the config file:
+
+- One `key = value` per line. Keys are flag names; case and dashes do not
+  matter (`force-random-filename`, `forceRandomFilename` and
+  `forcerandomfilename` are the same setting).
+- A flag given on the command line wins over the file.
+- `#` and `;` start a comment, as does either after whitespace. Quote a value
+  that itself contains them (a Content-Security-Policy, for example):
+  `contentsecuritypolicy = "default-src 'self'; ..."`. Section headers such as
+  `[main]` are accepted and ignored.
+- An unknown key or an invalid value stops the server at start, with the file
+  name and the line number.
+
+A relative `-config` path is resolved against the executable's directory
+unless it starts with `./` or is absolute.
+
+### Options
+
+Serving:
+
+| Option | Description |
+|--------|-------------|
+| `bind = 127.0.0.1:8080` | What to bind to. |
+| `sitename = myLinx` | The site name shown in the interface (default: taken from the request's Host header). |
+| `siteurl = https://mylinx.example.org/` | The public address of the instance, with its path when it is served under a subdirectory. Set it when the instance is behind a proxy; links in the API responses are built from it. |
+| `selifpath = selif` | The path files are served from directly: `<siteurl><selifpath><filename>`. One path segment. |
+| `maxsize = 4294967296` | Maximum upload size in bytes (default 4 GiB). |
+| `maxexpiry = 86400` | Maximum expiry in seconds (default 0: no limit). |
+| `allowhotlink = true` | Serve files to pages on other sites. |
+| `force-random-filename = true` | Give every upload a random name. |
+| `nologs = true` | Do not log requests. |
+| `addheader = "X-Name: value"` | Add a header to every response. May be repeated. |
+| `custompagespath = custom_pages/` | A directory of `.md` files served as pages and listed in the navigation (`My_Page.md` becomes "My Page"). |
+| `cleanup-every-minutes = 5` | How often a background pass removes expired files (default 0: an expired file is removed when it is requested). |
+
+Headers:
+
+| Option | Description |
+|--------|-------------|
+| `contentsecuritypolicy = "..."` | `Content-Security-Policy` for the site's pages. |
+| `filecontentsecuritypolicy = "..."` | `Content-Security-Policy` for served files. |
+| `refererpolicy = same-origin` | `Referrer-Policy` for the site's pages. |
+| `filereferrerpolicy = same-origin` | `Referrer-Policy` for served files. |
+| `xframeoptions = SAMEORIGIN` | `X-Frame-Options`. |
+
+HTTPS and proxies:
+
+| Option | Description |
+|--------|-------------|
+| `certfile = /path/to/cert.pem` | Certificate for the built-in HTTPS server. |
+| `keyfile = /path/to/key.pem` | Key for the built-in HTTPS server. |
+| `tlsminversion = 1.3` | Minimum TLS version: `1.3` (default) or `1.2`. |
+| `tlspostquantum = prefer` | `prefer` (default): offer the post-quantum key exchange X25519MLKEM768 first, with X25519 and P-256 as fallbacks. `require`: refuse clients that cannot use it. |
+| `realip = true` | Take the client address from `X-Real-IP` / `X-Forwarded-For` (only behind a proxy that sets them). |
+| `fastcgi = true` | Serve through FastCGI instead of HTTP. |
+
+Uploads and keys:
+
+| Option | Description |
+|--------|-------------|
+| `authfile = /path/to/authfile` | Require an API key for uploads and deletions. See [API keys](#api-keys). |
+| `basicauth = true` | With `authfile`, also accept the key as the password of HTTP Basic auth, so the browser can upload. |
+| `remoteauthfile = /path/to/remoteauthfile` | Require a separate key for remote uploads. |
+| `remoteuploads = true` | Enable `GET /upload?url=...` (the server fetches a URL and stores the result). |
+| `remoteuploadsallowprivate = true` | Let remote uploads fetch loopback, private and link-local addresses. |
+| `remoteuploadtimeout = 600` | Timeout in seconds for the fetch of a remote upload (0: no timeout). |
+| `nodirectagents = true` | Do not serve files directly to `curl` and `wget`; they get the file's page instead. |
+| `access-cookie-expiry = 0` | Lifetime of the access-key cookie in seconds (default 0: a session cookie). |
+
+Storage:
+
+| Option | Description |
+|--------|-------------|
+| `filespath = files/` | Local storage: where uploads are kept. |
+| `metapath = meta/` | Local storage: where their metadata is kept. |
+| `s3-endpoint = https://...` | S3 storage: endpoint. |
+| `s3-region = us-east-1` | S3 storage: region. |
+| `s3-bucket = mybucket` | S3 storage: the bucket. Setting it selects S3 storage. |
+| `s3-force-path-style = true` | S3 storage: address the bucket as a path instead of a subdomain. |
+
+## API
+
+The complete documentation is also served at `/API/`. [`linx-client`](https://github.com/andreimarcu/linx-client)
+and [`golinx`](https://github.com/mutantmonkey/golinx) use it; the request
+format is unchanged from upstream.
+
+### Upload a file
+
+```sh
+curl -T myphoto.jpg https://mylinx.example.org/upload/
+https://mylinx.example.org/myphoto.jpg
+```
+
+`PUT /upload/` uses the name of the uploaded file; `PUT /upload/<name>` sets
+it. The response body is the file's URL and a newline, or the metadata as
+JSON when the request has `Accept: application/json`:
+
+```json
+{"url":"https://mylinx.example.org/myphoto.jpg","direct_url":"https://mylinx.example.org/selif/myphoto.jpg","filename":"myphoto.jpg","delete_key":"...","access_key":"","expiry":"0","size":"12345","mimetype":"image/jpeg","sha256sum":"..."}
+```
+
+Every value is a string, as in upstream. Optional request headers:
+
+| Header | Effect |
+|--------|--------|
+| `Linx-Api-Key: <key>` | The API key, when `-authfile` is set. |
+| `Linx-Delete-Key: <secret>` | Set the deletion key (generated when omitted). To overwrite a file, send the key it was stored with. |
+| `Linx-Access-Key: <secret>` | Protect the file with a password. |
+| `Linx-Expiry: <seconds>` | Expire the file after this many seconds. |
+| `Linx-Randomize: yes` | Give the file a random name. |
+
+A request larger than `-maxsize` or an empty body is answered with `400`.
+
+### Upload a paste
+
+`POST /upload/` as a form:
+
+| Field | Meaning |
+|-------|---------|
+| `content` | The text. Required. |
+| `extension` | An explicit extension such as `md`; `auto` to detect the type from the text (JSON, HTML, XML, Markdown, YAML, CSV, a shell script, Go, and more; `txt` when nothing matches); omitted for `txt`. |
+| `filename` | The name without its extension (random when omitted). |
+| `expires` | Expiry in seconds. |
+| `randomize` | `true` for a random name. |
+| `access_key` | A password for the paste. |
+
+```sh
+curl -H "X-Requested-With: curl" -s -o /dev/null -w '%{redirect_url}\n' \
+  --data-urlencode "content@notes.txt" -d "extension=auto" https://mylinx.example.org/upload/
+https://mylinx.example.org/notes.md
+```
+
+The form may be `application/x-www-form-urlencoded` or
+`multipart/form-data` (where the text is the `content` part). The answer is
+a `303` redirect whose `Location` is the paste's page, or the metadata as
+JSON with `Accept: application/json`.
+
+A POST that carries neither an `Origin` nor a `Referer` header (as `curl`
+does) is refused with `400` unless it sends `X-Requested-With`; see
+[Requests from other sites](#requests-from-other-sites).
+
+### Information about a file
+
+```sh
+curl -H "Accept: application/json" https://mylinx.example.org/myphoto.jpg
+{"filename":"myphoto.jpg","direct_url":"...","expiry":"0","size":"12345","mimetype":"image/jpeg","sha256sum":"..."}
+```
+
+`GET` on a file's URL with `Accept: application/json` returns its metadata as
+JSON: `filename`, `direct_url`, `expiry` (Unix time, `0` for never), `size`,
+`mimetype` and `sha256sum`. The deletion key and the access key are not
+included.
+
+### Delete a file
+
+```sh
+curl -H "Linx-Delete-Key: <secret>" -X DELETE https://mylinx.example.org/myphoto.jpg
+DELETED
+```
+
+A wrong or missing key is `401`; an unknown file is `404`.
+
+### Fetch a remote URL
+
+With `-remoteuploads`:
+
+```sh
+curl "https://mylinx.example.org/upload?url=https://example.org/a.jpg&direct_url=yes"
+```
+
+Query parameters: `url` (required), `filename` is taken from the URL's last
+path segment, plus `deletekey`, `accesskey`, `expiry` and `randomize=yes`.
+The response is a redirect to the file's page, or to the file itself with
+`direct_url=yes`. With `Accept: application/json` it is the metadata instead.
+
+Only `http` and `https` URLs are fetched, at most 5 redirects are followed,
+and loopback, private and link-local addresses are refused at dial time unless
+`-remoteuploadsallowprivate` is set. A remote upload needs the `-authfile` key
+and the `-remoteauthfile` key when those files are set (the latter is read
+from the `Linx-Remote-Key` header, or the HTTP Basic password).
+
+### Torrent
+
+`GET /<filename>/torrent` returns a `.torrent` for the file, with the direct
+URL as its web seed.
+
+### Requests from other sites
+
+`POST /upload` and `GET /upload?url=…` that a browser sends from another
+site are refused, so a page elsewhere cannot make a visitor upload or fetch a
+file here with their credentials: `Sec-Fetch-Site` decides first, then
+`Origin` and `Referer`. A `POST` that carries none of these headers, as
+`curl` does, sends `X-Requested-With` instead. `PUT` uploads and `DELETE`
+are not checked this way: no browser form can issue them.
+
+## API keys
+
+With `-authfile`, every request other than `GET`, `HEAD`, `OPTIONS` and
+`TRACE` needs an `Linx-Api-Key` header, as does `GET /upload?url=`. `GET /auth` answers
+`302` for a valid key and `401` otherwise, which lets a browser store the
+credentials of `-basicauth`. The home and paste pages redirect to `/API/`
+unless `-basicauth` is set.
+
+The auth file holds one key per line, hashed. Create lines with `linx-genkey`:
+
+```sh
+echo "mysecretkey" | linx-genkey
+scrypt$<base64 salt>$<base64 hash>
+```
+
+The format is scrypt (N=16384, r=8, p=1) with a random 16-byte salt per key.
+The upstream format (the bare base64 digest made with the fixed salt
+`linx-server`) is still accepted, so an existing auth file keeps working; new
+keys get the salted format.
+
+The file is read once at start; restart the server to change it. Results are
+cached in memory: a key that verified is remembered for 5 minutes, a key that
+was refused for 30 seconds. At most four keys are checked at once (fewer on a
+smaller machine); a request arriving beyond that waits up to 5 seconds and is
+then refused.
+
+## HTTPS
+
+With `-certfile` and `-keyfile` the server speaks HTTPS itself. TLS 1.3 is the
+minimum by default and the post-quantum key exchange X25519MLKEM768 (a hybrid
+with X25519) is offered first, so a client that supports it gets a key
+exchange that a store-now-decrypt-later adversary cannot break with a
+quantum computer. `-tlspostquantum = require` drops the classical fallbacks
+and refuses clients without it; `-tlsminversion = 1.2` admits TLS 1.2 clients,
+none of which has a post-quantum key exchange.
+
+This covers the connection only. Files, metadata and keys at rest are not
+encrypted by linx-server; they are protected by the permissions of the
+storage directory (the server creates `metapath` with mode `0700`) and, for a
+single file, by its access key.
+
+Behind a reverse proxy, leave `certfile` and `keyfile` unset and let the proxy
+terminate TLS.
+
+## Storage
+
+| Backend | Notes | Options |
+|---------|-------|---------|
+| Local | The default. An upload is written in one pass, counted and hashed as it is written. Nothing is served before its metadata exists, so a file is never visible half-written; an upload that replaces a stored name is written to a temporary file in the same directory and renamed over it once complete, so the old file stays intact until the new one is whole. | `filespath`, `metapath` |
+| S3 | Any S3-compatible provider. An upload is spooled to a temporary local file and then sent to the bucket; every download is streamed through the linx instance. Metadata is stored with the object, as user metadata. | `s3-endpoint`, `s3-region`, `s3-bucket`, `s3-force-path-style` |
+
+The S3 backend takes its credentials from the AWS default chain:
+`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and `AWS_SESSION_TOKEN`, a shared
+credentials or config file, or the instance or pod role.
+
+Expired files are removed when they are requested. With
+`-cleanup-every-minutes` a background pass also removes them, and it removes
+a file stored without its metadata once that file is an hour old (so an
+upload in progress is never mistaken for an orphan). The `linx-cleanup` tool
+in this repository does the same pass from cron or a timer.
+
+## Deployment
+
+linx-server can be installed in a domain root (`example.org/`) or in a
+subdirectory (`example.org/mylinx/`); set `siteurl` accordingly.
+
+### Behind a reverse proxy
+
+```nginx
 server {
-    ...
+    listen 443 ssl;
     server_name yourlinx.example.org;
-    ...
-    
-    client_max_body_size 4096M;
+
+    client_max_body_size 4096M;   # at least -maxsize
+    proxy_request_buffering off;  # stream uploads instead of spooling them
+
     location / {
-        fastcgi_pass 127.0.0.1:8080;
-        include fastcgi_params;
+        proxy_pass http://127.0.0.1:8080;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
     }
 }
 ```
-And run linx-server with the ```fastcgi = true``` option.
 
-#### 2. Using the built-in https server
-Run linx-server with the ```certfile = path/to/cert.file``` and ```keyfile = path/to/key.file``` options.
+Run linx-server with `-realip` so that logs show the visitor's address.
 
-#### 3. Using the built-in http server
-Run linx-server normally.
+### FastCGI
 
-Development
------------
-1. ```go get -u github.com/andreimarcu/linx-server ```
-2. ```cd $GOPATH/src/github.com/andreimarcu/linx-server ```
-3. ```go build && ./linx-server```
+```nginx
+location / {
+    fastcgi_pass 127.0.0.1:8080;
+    include fastcgi_params;
+}
+```
 
+Run linx-server with `-fastcgi`.
 
-License
--------
+### systemd
+
+Example unit files are in `linx-server.service`, and in
+`linx-cleanup/linx-cleanup.service` and `linx-cleanup/linx-cleanup.timer`.
+Over HTTP, the server stops gracefully on `SIGINT` and `SIGTERM`: it finishes
+the requests in flight for up to 10 seconds, then exits. Over FastCGI it
+removes its Unix socket on the same signals.
+
+## Changes from upstream
+
+For anyone moving from `andreimarcu/linx-server`.
+
+Interface and pages:
+
+- The interface is a new single-page app (React, TypeScript, Vite). The
+  pages it renders are also produced by the server as HTML, so uploading,
+  reading a paste and unlocking a file work without JavaScript.
+- The vendored `dropzone`, `clipboard` and `highlight.js` copies under
+  `static/`, the pongo2 templates under `templates/` and the assets are
+  replaced by the interface's build under `ui/dist`, embedded in the binary
+  with `go:embed`. `go.rice` is no longer used and the `rice` tool is not
+  needed to build.
+- The interface's files are served from `/assets/` (the design kit, cached
+  for an hour and revalidated) and `/app/` (the app's hashed build, cached
+  for a year). `/static/**` and `/favicon.ico` are gone: the icon is
+  `favicon.svg`, linked from every page.
+- Every page carries Open Graph tags and a link-preview picture,
+  `share.jpg` (a still of the home page; replace `ui/public/share.jpg` and
+  rebuild to change it).
+- The front page is the application itself: the upload window on one screen, with the
+  instance's name in the bar and its limit above the window. The introduction, the
+  how-it-works section, the feature cards and the closing pitch of the old landing page are
+  gone: an instance is a tool someone deploys, not a page selling one.
+- The HTML of every page is new. Scripts that read the pages' markup should
+  use the JSON answers (`Accept: application/json`) or the API instead.
+- The server's code outside the handlers is in packages of its own:
+  `internal/config` (the settings, the flags and the config file),
+  `internal/web` (the HTML shell and the page state), `internal/markdown`,
+  `internal/pastetype`, `internal/remote` (the remote-fetch client and its
+  address policy) and `internal/middleware` (CSP, the cross-site check,
+  headers, request logs, the panic guard, the path guard and the real-IP
+  rewrite). The handlers, the routes and the start-up code are in
+  `internal/server`; the repository root holds only `main.go` (the
+  `ui/dist` embed) and `version.go`.
+- The page of a text or story file has a *Save a new copy* form (upstream's
+  edit form, kept). A copy of a password-protected file starts protected:
+  its password is written again, or the protection is turned off on purpose,
+  so no copy loses it by oversight.
+- A wide table in a Markdown file or a custom page scrolls inside the page
+  instead of widening it.
+- After a wrong access password the page says `Incorrect password. Try
+  again.`; a script still gets `invalid access key` in the JSON answer.
+
+Server:
+
+- Routing uses the standard library's `http.ServeMux`. An unknown path is
+  `404` whatever the method; a known path with the wrong method is `405`
+  with an `Allow` header. `OPTIONS` requests get `405` too, where they used
+  to get `200`.
+- A path with a `.` or `..` segment, or with a double slash (including
+  URL-encoded), is refused before it reaches a handler.
+- `-selifpath` must be a single path segment; anything else stops the server
+  at start. An invalid `-addheader`, an invalid `-tlsminversion` or
+  `-tlspostquantum`, or an unparsable `-siteurl` does the same.
+- The config file is read by the server itself instead of `iniflags`: an
+  unknown key stops the server instead of being ignored, and a `#` in an
+  unquoted value is a comment only after whitespace.
+- New flags: `-version`, `-tlsminversion`, `-tlspostquantum`,
+  `-remoteuploadsallowprivate`, `-remoteuploadtimeout`.
+- TLS 1.3 is the minimum (upstream accepted TLS 1.2), with the post-quantum
+  key exchange preferred.
+- The server shuts down gracefully on `SIGINT`/`SIGTERM`.
+- HTTP timeouts are set (30 s for the request headers, 120 s idle), so an
+  idle connection no longer stays open indefinitely.
+- Request logs show the method, the path, the client, the status and the
+  duration, e.g. `PUT "/upload/" from 192.0.2.1:51000 -> 200 in 1.2s`. The
+  query string is never logged.
+- Local uploads are written in one pass and counted and hashed as they are
+  written. An upload that replaces a stored name is written to a temporary
+  file and renamed over it once complete, so the old file is served until the
+  last moment; a `PUT` larger than `-maxsize` is refused before its body is
+  read. Archive listings (the list of entries in a `.zip`, `.tar`, `.tar.gz`
+  or `.tar.bz2`, kept in the metadata) are bounded: 1000 entries, 256 KiB of
+  names, 64 MiB expanded. The S3 backend no longer leaves its spool file
+  behind on Windows after every upload.
+- `DELETE` without a `Linx-Delete-Key` header is always `401`.
+- A download reads the file's metadata once and serves the file from the one
+  open handle (`http.ServeContent`), where the old backend read the metadata a
+  second time before `http.ServeFile` opened the file again. On Windows, where
+  the standard library cannot send a file to the socket without a copy, the
+  body is copied in 1 MiB pieces instead of 32 KiB, and an S3 body is copied
+  the same way.
+- A file read for its display page is closed once the page is drawn
+  (upstream left it open until the garbage collector ran).
+- A paste may be posted as `multipart/form-data` as well as url-encoded (a
+  multipart body without a `file` part used to fail with `500`), and a
+  request the cross-site check refuses explains why instead of answering
+  an empty `400`.
+- Remote uploads only store what the remote answered with a `2xx` status,
+  refuse non-public addresses at dial time (including through redirects),
+  follow at most 5 redirects and time out after `-remoteuploadtimeout`.
+- Custom pages are rendered with goldmark and sanitised with bluemonday.
+- `If-None-Match` and `If-Modified-Since` on a file are evaluated by the
+  server itself (answering `304`) instead of by a vendored copy of Go's
+  implementation.
+- API keys are verified with a cached key set (see
+  [API keys](#api-keys)), so a request with a valid key no longer costs a
+  scrypt computation each (tens to hundreds of milliseconds, growing with
+  the number of keys in the file).
+
+Dependencies:
+
+- `aws-sdk-go` v1 is replaced by `aws-sdk-go-v2` (v1 is past its end of
+  support), `blackfriday` by `goldmark`, `goji` by `net/http`, `iniflags`,
+  `uniuri` and `go.rice` are removed.
+
+## Layout
+
+```
+main.go        the ui/dist embed, and server.Main
+version.go     the build's identity (written in with -ldflags)
+internal/
+  server/      the handlers, the routes and the start-up code
+  config/      the settings, the flags and the INI file
+  web/         the HTML shell and the page state
+  middleware/  CSP, the cross-site check, headers, logs, the guards
+  remote/      the remote-fetch client and its address policy
+  markdown/    Markdown to sanitized HTML
+  pastetype/   a paste's type read from its text
+auth/          API keys          backends/  local files and S3
+cleanup/       the cleanup job   helpers/   the archive reader, the hasher
+expiry/        expiry choices    torrent/   the torrent writer
+linx-cleanup/  the cleanup tool   linx-genkey/  the key tool
+ui/            the interface (React; `ui/dist` is embedded)
+```
+
+Everything is `internal/` except the two root files, so nothing outside
+this module can import the server's packages.
+
+## Development
+
+```sh
+# Go: build and test everything
+go build ./... && go vet ./... && go test ./...
+
+# The interface: lint, type-check, test and rebuild ui/dist
+cd ui && npm ci && npm run lint && npm test && npm run build
+```
+
+The interface lives in `ui/` and is embedded from `ui/dist`; `ui/README.md`
+describes how a page is served and where everything is. After changing
+anything under `ui/src` or `ui/public`, run `npm run build` in `ui/` and
+commit the result: a stale `ui/dist` is what a `go build` ships.
+
+`./build.sh <version>` builds release binaries of `linx-server`, `linx-genkey`
+and `linx-cleanup` for every supported platform into `binaries/<version>/`,
+with the version, commit and build date written into them.
+
+## License
+
 Copyright (C) 2015 Andrei Marcu
 
 This program is free software: you can redistribute it and/or modify
@@ -209,12 +539,14 @@ the Free Software Foundation, either version 3 of the License, or
 
 This program is distributed in the hope that it will be useful,
 but WITHOUT ANY WARRANTY; without even the implied warranty of
-MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
 GNU General Public License for more details.
 
 You should have received a copy of the GNU General Public License
-along with this program.  If not, see <http://www.gnu.org/licenses/>.
+along with this program. If not, see <http://www.gnu.org/licenses/>.
 
-Author
--------
-Andrei Marcu, https://andreim.net/
+## Author
+
+Andrei Marcu, https://andreimarcu.net/
+
+Maintained in this fork by Edison Jwa.
