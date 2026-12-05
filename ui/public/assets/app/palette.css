@@ -1,11 +1,13 @@
-/* linx: the block start.mjs prints for this build's deal (page software, trade devtool; palette
-   stone-blueprint, type host, radius sharp), as printed. Keep it after layout/layout.css, which
-   resets --ly-scale. The faces arrive self-hosted under Fontsource's names (src/styles/fonts.css). */
+/* linx: the deal's palette (page software, trade devtool; type host, radius sharp), with the
+   stone ground lightened to a neutral paper: the warm beige (#dfdedb, red over blue) read as
+   dirty across a full page. The blueprint blue and the type stay. Keep this after
+   layout/layout.css, which resets --ly-scale. The faces arrive self-hosted under Fontsource's
+   names (src/styles/fonts.css). */
 :root {
-  --p-bg: #dfdedb; --p-surface: #d3d2ce; --p-ink: #26251e; --p-muted: #5a5850;
+  --p-bg: #f4f5f6; --p-surface: #e8eaec; --p-ink: #1b1d1f; --p-muted: #565a5e;
   --p-accent: #2456d6; --p-accent-ink: #ffffff; --p-action: #2456d6; --p-action-ink: #ffffff;
-  --p-inv-bg: #26251e; --p-inv-surface: #313029; --p-inv-ink: #dfdedb; --p-inv-muted: #9e9d99;
-  --p-inv-accent: #dfdedb; --p-inv-accent-ink: #26251e; --p-inv-action: #dfdedb; --p-inv-action-ink: #26251e;
+  --p-inv-bg: #1b1d1f; --p-inv-surface: #272a2d; --p-inv-ink: #f4f5f6; --p-inv-muted: #a4a8ac;
+  --p-inv-accent: #f4f5f6; --p-inv-accent-ink: #1b1d1f; --p-inv-action: #f4f5f6; --p-inv-action-ink: #1b1d1f;
   --font-display: "Host Grotesk", system-ui, sans-serif;
   --font-text: "Host Grotesk", system-ui, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
