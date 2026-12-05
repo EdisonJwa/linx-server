@@ -35,7 +35,7 @@ func createTorrent(fileName string, f io.Reader, r *http.Request) ([]byte, error
 			return []byte{}, err
 		}
 
-		t.Info.Length += n
+		t.Info.Length += int64(n)
 		t.Info.Pieces += string(torrent.HashPiece(chunk[:n]))
 	}
 
@@ -92,7 +92,7 @@ func fileTorrentHandler(w http.ResponseWriter, r *http.Request) {
 		oopsHandler(w, r, RespAUTO, "Corrupt metadata.")
 		return
 	} else if err != nil {
-		oopsHandler(w, r, RespAUTO, err.Error())
+		oopsHandler(w, r, RespAUTO, safeClientMessage("Could not read the file", err))
 		return
 	}
 	if f == nil {

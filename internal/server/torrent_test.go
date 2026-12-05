@@ -70,7 +70,7 @@ func TestCreateTorrentWithBinaryContent(t *testing.T) {
 	if decoded.Info.Pieces != ":\x99\xc5Y\xab\xb2\xe6\x89\x87\x90\xc5\x85K\xab\xf8!\xc9,w\xf7" {
 		t.Fatal("Torrent pieces did not match expected pieces for the fixture")
 	}
-	if decoded.Info.Length != len(content) {
+	if decoded.Info.Length != int64(len(content)) {
 		t.Fatalf("Length was %d, expected %d", decoded.Info.Length, len(content))
 	}
 }

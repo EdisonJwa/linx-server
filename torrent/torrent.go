@@ -12,7 +12,7 @@ type TorrentInfo struct {
 	PieceLength int    `bencode:"piece length"`
 	Pieces      string `bencode:"pieces"`
 	Name        string `bencode:"name"`
-	Length      int    `bencode:"length"`
+	Length      int64  `bencode:"length"`
 }
 
 type Torrent struct {
