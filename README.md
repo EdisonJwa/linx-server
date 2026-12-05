@@ -140,7 +140,7 @@ Uploads and keys:
 | `authfile = /path/to/authfile` | Require an API key for uploads and deletions. See [API keys](#api-keys). |
 | `basicauth = true` | With `authfile`, also accept the key as the password of HTTP Basic auth, so the browser can upload. |
 | `remoteauthfile = /path/to/remoteauthfile` | Require a separate key for remote uploads. |
-| `remoteuploads = true` | Enable `GET /upload?url=...` (the server fetches a URL and stores the result). |
+| `remoteuploads = true` | Enable remote uploads. The server fetches a URL and stores the result. |
 | `remoteuploadsallowprivate = true` | Let remote uploads fetch loopback, private and link-local addresses. |
 | `remoteuploadtimeout = 600` | Timeout in seconds for the fetch of a remote upload (0: no timeout). |
 | `nodirectagents = true` | Do not serve files directly to `curl` and `wget`; they get the file's page instead. |
@@ -210,9 +210,10 @@ https://mylinx.example.org/notes.md
 ```
 
 The form may be `application/x-www-form-urlencoded` or
-`multipart/form-data` (where the text is the `content` part). The answer is
-a `303` redirect whose `Location` is the paste's page, or the metadata as
-JSON with `Accept: application/json`.
+`multipart/form-data` (where the text is the `content` part). Text is
+limited to 8 MiB or `-maxsize`, whichever is smaller. The answer is a `303`
+redirect to the paste's page, or the metadata as JSON with
+`Accept: application/json`.
 
 A POST that carries neither an `Origin` nor a `Referer` header (as `curl`
 does) is refused with `400` unless it sends `X-Requested-With`; see
@@ -237,26 +238,36 @@ curl -H "Linx-Delete-Key: <secret>" -X DELETE https://mylinx.example.org/myphoto
 DELETED
 ```
 
-A wrong or missing key is `401`; an unknown file is `404`.
+A wrong or missing key gives `401`. An unknown file gives `404`.
+With `Accept: application/json`, a key failure includes the `error` message
+and a `code` of `api_key_required` or `invalid_delete_key`.
 
 ### Fetch a remote URL
 
-With `-remoteuploads`:
+With `-remoteuploads`, send a URL-encoded POST to `/upload/remote` with an
+`X-Requested-With` header.
 
 ```sh
-curl "https://mylinx.example.org/upload?url=https://example.org/a.jpg&direct_url=yes"
+curl -H 'X-Requested-With: curl' \
+  --data-urlencode 'url=https://example.org/a.jpg' \
+  -d 'direct_url=yes' https://mylinx.example.org/upload/remote
 ```
 
-Query parameters: `url` (required), `filename` is taken from the URL's last
-path segment, plus `deletekey`, `accesskey`, `expiry` and `randomize=yes`.
-The response is a redirect to the file's page, or to the file itself with
-`direct_url=yes`. With `Accept: application/json` it is the metadata instead.
+The `url` field is required. The server takes the filename from its last path
+segment. Optional fields include `expiry`, `randomize=yes` and `access_key`.
+`Linx-Access-Key` and `Linx-Delete-Key` can also carry the file's credentials.
+The response redirects to the file's page, or to the file itself with
+`direct_url=yes`. With `Accept: application/json` it returns the metadata.
 
-Only `http` and `https` URLs are fetched, at most 5 redirects are followed,
-and loopback, private and link-local addresses are refused at dial time unless
-`-remoteuploadsallowprivate` is set. A remote upload needs the `-authfile` key
-and the `-remoteauthfile` key when those files are set (the latter is read
-from the `Linx-Remote-Key` header, or the HTTP Basic password).
+The compatibility `GET /upload?url=…` route accepts `Linx-Api-Key` and
+`Linx-Remote-Key` when their corresponding key files are configured. Send
+`X-Requested-With` for an instance with neither key file configured.
+HTTP Basic applies to the POST when enabled. Both routes refuse passwords and
+keys in the query string.
+
+Only `http` and `https` URLs are fetched, with at most five redirects.
+Loopback, private and link-local addresses are refused at dial time unless
+`-remoteuploadsallowprivate` is set.
 
 ### Torrent
 
@@ -265,12 +276,11 @@ URL as its web seed.
 
 ### Requests from other sites
 
-`POST /upload` and `GET /upload?url=…` that a browser sends from another
-site are refused, so a page elsewhere cannot make a visitor upload or fetch a
-file here with their credentials: `Sec-Fetch-Site` decides first, then
-`Origin` and `Referer`. A `POST` that carries none of these headers, as
-`curl` does, sends `X-Requested-With` instead. `PUT` uploads and `DELETE`
-are not checked this way: no browser form can issue them.
+The POST upload routes refuse cross-site browser requests using
+`Sec-Fetch-Site`, `Origin` and `Referer`. The remote POST also requires
+`X-Requested-With` on every request, so a page cannot start an upload just
+by loading a resource. Scripts sending a regular upload POST without an
+`Origin` or `Referer` can use `X-Requested-With` as well.
 
 ## API keys
 
@@ -320,7 +330,7 @@ terminate TLS.
 
 | Backend | Notes | Options |
 |---------|-------|---------|
-| Local | The default. An upload is written in one pass, counted and hashed as it is written. Nothing is served before its metadata exists, so a file is never visible half-written; an upload that replaces a stored name is written to a temporary file in the same directory and renamed over it once complete, so the old file stays intact until the new one is whole. | `filespath`, `metapath` |
+| Local | The default. Uploads are counted and hashed while writing a temporary file. Publication pairs the complete content with its metadata. A pending publication can be recovered after restart, and protected uploads use private file permissions from the first write. | `filespath`, `metapath` |
 | S3 | Any S3-compatible provider. An upload is spooled to a temporary local file and then sent to the bucket; every download is streamed through the linx instance. Metadata is stored with the object, as user metadata. | `s3-endpoint`, `s3-region`, `s3-bucket`, `s3-force-path-style` |
 
 The S3 backend takes its credentials from the AWS default chain:
@@ -372,11 +382,15 @@ Run linx-server with `-fastcgi`.
 
 ### systemd
 
-Example unit files are in `linx-server.service`, and in
-`linx-cleanup/linx-cleanup.service` and `linx-cleanup/linx-cleanup.timer`.
-Over HTTP, the server stops gracefully on `SIGINT` and `SIGTERM`: it finishes
-the requests in flight for up to 10 seconds, then exits. Over FastCGI it
-removes its Unix socket on the same signals.
+The example `linx-server.service` and `linx-cleanup/linx-cleanup.service`
+units share `/var/lib/linx`, created by systemd for the `linx` account. If you
+already store files under `/srv/linx` or another path, configure both units
+with the existing paths or migrate the files and metadata together. The
+cleanup timer runs after boot and hourly, with a catch-up run after downtime.
+
+Over HTTP, the server stops gracefully on `SIGINT` and `SIGTERM`. It waits
+up to 10 seconds for active requests to finish before exiting. Over FastCGI
+it removes its Unix socket on the same signals.
 
 ## Changes from upstream
 
@@ -522,11 +536,13 @@ cd ui && npm ci && npm run lint && npm test && npm run build
 The interface lives in `ui/` and is embedded from `ui/dist`; `ui/README.md`
 describes how a page is served and where everything is. After changing
 anything under `ui/src` or `ui/public`, run `npm run build` in `ui/` and
-commit the result: a stale `ui/dist` is what a `go build` ships.
+commit the result. CI rebuilds the production bundle and checks it against
+`ui/dist`, which a plain `go build` embeds.
 
-`./build.sh <version>` builds release binaries of `linx-server`, `linx-genkey`
-and `linx-cleanup` for every supported platform into `binaries/<version>/`,
-with the version, commit and build date written into them.
+`./build.sh <version>` validates the target matrix and builds `linx-server`,
+`linx-genkey` and `linx-cleanup` into `binaries/<version>/`. The macOS targets
+are Intel and Apple Silicon. The server binary includes the version, commit
+and build date.
 
 ## License
 
