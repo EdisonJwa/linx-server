@@ -9,7 +9,7 @@ import { Field } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { Switch } from "@/components/ui/switch"
 import { Textarea } from "@/components/ui/textarea"
-import { ApiError, askBrowserAuth, deleteFile, pasteText, type UploadResult } from "@/lib/api"
+import { ApiError, askBrowserAuth, deleteFile, keyTooShort, MIN_KEY_LENGTH, pasteText, type UploadResult } from "@/lib/api"
 import { expiryDate, expiryWords } from "@/lib/format"
 import { demoteHeadings } from "@/lib/html"
 import { ToolPage } from "@/components/tool-page"
@@ -134,6 +134,7 @@ function CopyForm({ site, file }: { site: Site; file: FileInfo }) {
     if (!content.trim()) return fail("text", "Write something to save.")
     if (!/^[A-Za-z0-9-]{1,16}$/.test(extension)) return fail("extension", "Enter 1 to 16 letters, numbers, or hyphens, without the dot.")
     if (locked && !accessKey.trim()) return fail("password", "Write a password, or turn the access password off.")
+    if (locked && keyTooShort(accessKey)) return fail("password", `Use at least ${MIN_KEY_LENGTH} characters.`)
     setBusy(true)
     try {
       if (site.auth === "basic" && !(await askBrowserAuth(site))) throw new ApiError("This copy needs the instance's key.", "unauthorized", 401)
@@ -239,8 +240,8 @@ function CopyForm({ site, file }: { site: Site; file: FileInfo }) {
                   label="Password"
                   htmlFor="copy-access-key"
                   hint={file.protected
-                    ? "This file is protected, so the copy is too. Write a password for it, or turn the access password off to make the copy public. It does not encrypt what is stored."
-                    : "Limits who can open the copy. It does not encrypt it."}
+                    ? `This file is protected, so the copy is too. Write a password of at least ${MIN_KEY_LENGTH} characters for it, or turn the access password off to make the copy public. It does not encrypt what is stored.`
+                    : `At least ${MIN_KEY_LENGTH} characters. Limits who can open the copy; it does not encrypt it.`}
                   error={fieldError("password")}
                 >
                   <Input

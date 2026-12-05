@@ -1,6 +1,6 @@
 {
   "index.html": {
-    "file": "app/index-BH55qhGh.js",
+    "file": "app/index-D5AlaY4y.js",
     "name": "index",
     "src": "index.html",
     "isEntry": true,
@@ -55,7 +55,7 @@
     "src": "node_modules/@fontsource-variable/jetbrains-mono/files/jetbrains-mono-vietnamese-wght-normal.woff2"
   },
   "node_modules/highlight.js/es/common.js": {
-    "file": "app/common-Dwd2ouNO.js",
+    "file": "app/common-Dbg98JCR.js",
     "name": "common",
     "src": "node_modules/highlight.js/es/common.js",
     "isDynamicEntry": true,
@@ -64,7 +64,7 @@
     ]
   },
   "src/lib/detect.ts": {
-    "file": "app/detect-CdUritUW.js",
+    "file": "app/detect-aGaJz6dy.js",
     "name": "detect",
     "src": "src/lib/detect.ts",
     "isDynamicEntry": true,

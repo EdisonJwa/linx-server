@@ -6,7 +6,7 @@ import { Field } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { Switch } from "@/components/ui/switch"
 import { Textarea } from "@/components/ui/textarea"
-import { ApiError, askBrowserAuth, pasteText, type UploadResult } from "@/lib/api"
+import { ApiError, askBrowserAuth, keyTooShort, MIN_KEY_LENGTH, pasteText, type UploadResult } from "@/lib/api"
 import { bytes, expiryWords } from "@/lib/format"
 import type { TextKind } from "@/lib/detect"
 import { ToolPage } from "@/components/tool-page"
@@ -58,6 +58,7 @@ export function PastePage({ site }: { site: Site }) {
     }
     if (!content.trim()) return fail("text", "Write something to paste.")
     if (locked && !accessKey) return fail("password", "Write the password, or turn the access password off.")
+    if (locked && keyTooShort(accessKey)) return fail("password", `Use at least ${MIN_KEY_LENGTH} characters.`)
     setBusy(true)
     setError(null)
     try {
@@ -182,7 +183,7 @@ export function PastePage({ site }: { site: Site }) {
                 <Switch id="paste-locked" checked={locked} onCheckedChange={(value) => { setLocked(value); setError(null) }} />
               </Field>
               {locked ? (
-                <Field label="Password" htmlFor="paste-access-key" hint="Limits who can open the paste. It does not encrypt it." error={fieldError("password")}>
+                <Field label="Password" htmlFor="paste-access-key" hint={`At least ${MIN_KEY_LENGTH} characters. Limits who can open the paste; it does not encrypt it.`} error={fieldError("password")}>
                   <Input
                     id="paste-access-key"
                     type="password"

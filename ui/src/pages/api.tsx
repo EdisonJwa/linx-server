@@ -87,8 +87,8 @@ export function ApiPage({ site }: { site: Site }) {
           <dl className="api__headers">
             {site.forceRandom ? null : <><dt>Linx-Randomize: yes</dt><dd>Replace the name with random characters; the extension stays.</dd></>}
             <dt>Linx-Expiry: 1200</dt><dd>{expiryNote}</dd>
-            <dt>Linx-Delete-Key: mysecret</dt><dd>Choose the deletion key yourself.</dd>
-            <dt>Linx-Access-Key: mysecret</dt><dd>Ask for a password before the file opens.</dd>
+            <dt>Linx-Delete-Key: mysecret</dt><dd>Choose the deletion key yourself; it needs at least 8 characters.</dd>
+            <dt>Linx-Access-Key: mysecret</dt><dd>Ask for a password before the file opens; at least 8 characters.</dd>
           </dl>
           <p>The JSON answer:</p>
           <Code label="JSON" copyName="Copy the JSON answer">{`{
@@ -116,7 +116,7 @@ export function ApiPage({ site }: { site: Site }) {
           <p>
             Text goes as a form POST to <code>{address}/upload</code>: <code>content</code>, and optionally <code>filename</code>,{" "}
             <code>extension</code>, <code>expires</code>, <code>randomize</code> and <code>access_key</code>. With{" "}
-            <code>extension=auto</code> the type is read from the text.
+            <code>extension=auto</code> the type is read from the text. A chosen <code>access_key</code> needs at least 8 characters.
           </p>
           <p>
             The answer is a <code>303</code> to the paste&rsquo;s page, or JSON with the <code>Accept: application/json</code> header.

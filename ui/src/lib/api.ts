@@ -25,6 +25,16 @@ export type UploadOptions = {
   apiKey?: string
 }
 
+// The shortest access password or custom delete key the server accepts for a
+// new upload (internal/server/keys.go). A file that already has a shorter one
+// can still be opened or deleted with it.
+export const MIN_KEY_LENGTH = 8
+
+/** Whether a chosen key is too short for the server to accept. */
+export function keyTooShort(key: string): boolean {
+  return key !== "" && [...key].length < MIN_KEY_LENGTH
+}
+
 export type UploadResult = {
   url: string
   directUrl: string

@@ -61,7 +61,7 @@ const shellSource = `<!doctype html>
             <div class="field field--full"><label for="noscript-file">File</label><input id="noscript-file" type="file" name="file" required></div>
             <div class="field"><label for="noscript-expires">File expiry</label><select id="noscript-expires" name="expires">{{range .Site.Expiry}}<option value="{{.Seconds}}"{{if .Default}} selected{{end}}>{{.Label}}</option>{{end}}</select></div>
             {{if not .Site.ForceRandom}}<div class="field field--row"><label for="noscript-randomize">Random filename</label><input id="noscript-randomize" type="checkbox" name="randomize" value="true" checked></div>
-            {{end}}<div class="field"><label for="noscript-access-key">Access password</label><input id="noscript-access-key" type="password" name="access_key" autocomplete="off"></div>
+            {{end}}<div class="field"><label for="noscript-access-key">Access password</label><input id="noscript-access-key" type="password" name="access_key" autocomplete="off" minlength="8"><span class="field__hint">At least 8 characters. Limits who can open the file; it does not encrypt it.</span></div>
             <div class="btn-row"><button type="submit" class="btn btn--primary">Upload</button></div>
           </form>
         </div>
@@ -107,7 +107,7 @@ const shellSource = `<!doctype html>
             {{if not $.Site.ForceRandom}}<div class="field"><label for="file-name">Name</label><input id="file-name" name="filename" autocomplete="off" spellcheck="false"><span class="field__hint">Leave it empty for a random name.</span></div>
             {{end}}<div class="field"><label for="file-extension">Type</label><input id="file-extension" name="extension" value="{{.Extension}}" autocomplete="off" spellcheck="false"><span class="field__hint">Without the dot.</span></div>
             <div class="field"><label for="file-expires">Expires</label><select id="file-expires" name="expires">{{range $.Site.Expiry}}<option value="{{.Seconds}}"{{if .Default}} selected{{end}}>{{.Label}}</option>{{end}}</select></div>
-            <div class="field"><label for="file-access-key">Access password</label><input id="file-access-key" name="access_key" type="password" autocomplete="off"{{if .Protected}} required aria-describedby="file-access-key-hint"{{end}}><span class="field__hint"{{if .Protected}} id="file-access-key-hint"{{end}}>{{if .Protected}}This file is protected, so the copy is too: write its password.{{else}}Optional. Limits who can open the copy.{{end}}</span></div>
+            <div class="field"><label for="file-access-key">Access password</label><input id="file-access-key" name="access_key" type="password" autocomplete="off" minlength="8"{{if .Protected}} required aria-describedby="file-access-key-hint"{{end}}><span class="field__hint"{{if .Protected}} id="file-access-key-hint"{{end}}>{{if .Protected}}This file is protected, so the copy is too: write a password of at least 8 characters for it.{{else}}At least 8 characters. Limits who can open the copy.{{end}}</span></div>
             <div class="field field--full"><label for="file-content">Text</label><textarea id="file-content" name="content" required>{{.Content}}</textarea></div>
             <div class="btn-row"><button type="submit" class="btn btn--primary">Save</button></div>
           </form>
@@ -222,7 +222,7 @@ DELETED</code></pre>
   {{if not .Site.ForceRandom}}<div class="field"><label for="paste-name">Name</label><input id="paste-name" name="filename" autocomplete="off" spellcheck="false"><span class="field__hint">Leave it empty for a random name.</span></div>
   {{end}}<div class="field"><label for="paste-extension">Type</label><input id="paste-extension" name="extension" value="auto" autocomplete="off" spellcheck="false"><span class="field__hint">An extension, or auto to read it from the text.</span></div>
   <div class="field"><label for="paste-expires">Expires</label><select id="paste-expires" name="expires">{{range .Site.Expiry}}<option value="{{.Seconds}}"{{if .Default}} selected{{end}}>{{.Label}}</option>{{end}}</select></div>
-  <div class="field"><label for="paste-access-key">Access password</label><input id="paste-access-key" name="access_key" type="password" autocomplete="off"><span class="field__hint">Limits who can open the paste. It does not encrypt it.</span></div>
+  <div class="field"><label for="paste-access-key">Access password</label><input id="paste-access-key" name="access_key" type="password" autocomplete="off" minlength="8"><span class="field__hint">At least 8 characters. Limits who can open the paste; it does not encrypt it.</span></div>
   <div class="field field--full"><label for="paste-content">Text</label><textarea id="paste-content" name="content" class="paste__editor" required></textarea></div>
   <div class="btn-row"><button type="submit" class="btn btn--primary">Paste</button></div>
 </form>

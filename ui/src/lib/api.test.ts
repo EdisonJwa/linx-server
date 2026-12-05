@@ -1,7 +1,7 @@
 // node --test src/lib/api.test.ts
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { ApiError, askBrowserAuth, deleteFile, uploadRemote } from "./api.ts"
+import { ApiError, askBrowserAuth, deleteFile, keyTooShort, MIN_KEY_LENGTH, uploadRemote } from "./api.ts"
 import type { Site } from "./state.ts"
 
 const site: Site = {
@@ -216,4 +216,13 @@ test("an already aborted Basic-auth probe never reaches the server", async () =>
     })
     assert.equal(calls.length, 0)
   })
+})
+
+test("a chosen key must be at least eight characters, an empty one is fine", () => {
+  assert.equal(MIN_KEY_LENGTH, 8)
+  assert.equal(keyTooShort(""), false)
+  assert.equal(keyTooShort("1234567"), true)
+  assert.equal(keyTooShort("12345678"), false)
+  // counted in characters, not bytes: an eight-letter word with an accent still passes
+  assert.equal(keyTooShort("pässwörd"), false)
 })

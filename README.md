@@ -183,8 +183,8 @@ Every value is a string, as in upstream. Optional request headers:
 | Header | Effect |
 |--------|--------|
 | `Linx-Api-Key: <key>` | The API key, when `-authfile` is set. |
-| `Linx-Delete-Key: <secret>` | Set the deletion key (generated when omitted). To overwrite a file, send the key it was stored with. |
-| `Linx-Access-Key: <secret>` | Protect the file with a password. |
+| `Linx-Delete-Key: <secret>` | Set the deletion key (generated when omitted; a chosen one needs at least 8 characters). To overwrite a file, send the key it was stored with. |
+| `Linx-Access-Key: <secret>` | Protect the file with a password of at least 8 characters. |
 | `Linx-Expiry: <seconds>` | Expire the file after this many seconds. |
 | `Linx-Randomize: yes` | Give the file a random name. |
 
@@ -201,7 +201,7 @@ A request larger than `-maxsize` or an empty body is answered with `400`.
 | `filename` | The name without its extension (random when omitted). |
 | `expires` | Expiry in seconds. |
 | `randomize` | `true` for a random name. |
-| `access_key` | A password for the paste. |
+| `access_key` | A password for the paste, at least 8 characters. |
 
 ```sh
 curl -H "X-Requested-With: curl" -s -o /dev/null -w '%{redirect_url}\n' \
@@ -436,6 +436,10 @@ Interface and pages:
   instead of widening it.
 - After a wrong access password the page says `Incorrect password. Try
   again.`; a script still gets `invalid access key` in the JSON answer.
+- A delete key or an access password chosen at upload must be at least 8
+  characters (the interface says so under the field). A file stored with a
+  shorter one can still be opened, overwritten or deleted with it: the check
+  applies to new keys only.
 
 Server:
 

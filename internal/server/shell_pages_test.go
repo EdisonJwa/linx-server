@@ -215,7 +215,7 @@ func TestShellPageKinds(t *testing.T) {
 			}
 		}
 		// a copy of a public file needs no password, so the field is the visitor's choice
-		if !strings.Contains(noscript, `<input id="file-access-key" name="access_key" type="password" autocomplete="off">`) {
+		if !strings.Contains(noscript, `<input id="file-access-key" name="access_key" type="password" autocomplete="off" minlength="8">`) {
 			t.Fatalf("the noscript copy form's password field is not optional: %q", noscript)
 		}
 		shellTestNoInlineExecutableScript(t, body)
@@ -827,8 +827,8 @@ func TestShellProtectedFileCopyForm(t *testing.T) {
 	}
 	for _, want := range []string{
 		"Save a new copy",
-		`<input id="file-access-key" name="access_key" type="password" autocomplete="off" required aria-describedby="file-access-key-hint">`,
-		`<span class="field__hint" id="file-access-key-hint">This file is protected, so the copy is too: write its password.</span>`,
+		`<input id="file-access-key" name="access_key" type="password" autocomplete="off" minlength="8" required aria-describedby="file-access-key-hint">`,
+		`<span class="field__hint" id="file-access-key-hint">This file is protected, so the copy is too: write a password of at least 8 characters for it.</span>`,
 		`<textarea id="file-content" name="content" required>protected text</textarea>`,
 	} {
 		if !strings.Contains(noscript, want) {

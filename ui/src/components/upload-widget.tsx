@@ -9,7 +9,7 @@ import { Field } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { Progress } from "@/components/ui/progress"
 import { Switch } from "@/components/ui/switch"
-import { ApiError, askBrowserAuth, deleteFile, uploadFile, uploadRemote, type UploadOptions, type UploadResult } from "@/lib/api"
+import { ApiError, askBrowserAuth, deleteFile, keyTooShort, MIN_KEY_LENGTH, uploadFile, uploadRemote, type UploadOptions, type UploadResult } from "@/lib/api"
 import { announce } from "@/lib/announce"
 import { bytes, expiryWords } from "@/lib/format"
 import { defaultExpiry, type Site } from "@/lib/state"
@@ -72,8 +72,14 @@ export function UploadWidget({ site }: { site: Site }) {
   // With the access password switched on, nothing goes out until the password is written: an upload
   // that slipped through without it would be public, and the visitor chose otherwise.
   const passwordReady = () => {
-    if (!locked || accessKey.trim()) return true
-    setPasswordError("Enter a password, or turn the access password off.")
+    if (!locked) return true
+    if (!accessKey.trim()) {
+      setPasswordError("Enter a password, or turn the access password off.")
+    } else if (keyTooShort(accessKey)) {
+      setPasswordError(`Use at least ${MIN_KEY_LENGTH} characters.`)
+    } else {
+      return true
+    }
     document.getElementById("access-key")?.focus()
     return false
   }
@@ -304,7 +310,7 @@ export function UploadWidget({ site }: { site: Site }) {
             />
           </Field>
           {locked ? (
-            <Field label="Password" htmlFor="access-key" hint="Limits who can open the file. It does not encrypt it." error={passwordError ?? undefined} className="upload-options__wide">
+            <Field label="Password" htmlFor="access-key" hint={`At least ${MIN_KEY_LENGTH} characters. Limits who can open the file; it does not encrypt it.`} error={passwordError ?? undefined} className="upload-options__wide">
               <Input
                 id="access-key"
                 type="password"
