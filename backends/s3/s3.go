@@ -118,8 +118,12 @@ func (b S3Backend) Get(key string) (metadata backends.Metadata, r io.ReadCloser,
 	}
 
 	metadata, err = unmapMetadata(result.Metadata)
+	if err != nil {
+		result.Body.Close()
+		return metadata, nil, err
+	}
 
-	return metadata, result.Body, err
+	return metadata, result.Body, nil
 }
 
 // partialResponse describes the headers for a GetObject result. When a range
@@ -207,26 +211,36 @@ func mapMetadata(m backends.Metadata) map[string]string {
 	}
 }
 
+// metaValue reads the first non-empty metadata value. The AWS SDK v2 returns
+// user-metadata keys in lower case (x-amz-meta-accesskey becomes "accesskey"),
+// while objects written before that, and the map this process builds, use the
+// mixed-case names. Both have to resolve: a miss on AccessKey would look like
+// a file with no password.
+func metaValue(input map[string]string, keys ...string) string {
+	for _, key := range keys {
+		if value := input[key]; value != "" {
+			return value
+		}
+	}
+	return ""
+}
+
 func unmapMetadata(input map[string]string) (m backends.Metadata, err error) {
-	expiry, err := strconv.ParseInt(input["Expiry"], 10, 64)
+	expiry, err := strconv.ParseInt(metaValue(input, "Expiry", "expiry"), 10, 64)
 	if err != nil {
 		return m, err
 	}
 	m.Expiry = time.Unix(expiry, 0)
 
-	m.Size, err = strconv.ParseInt(input["Size"], 10, 64)
+	m.Size, err = strconv.ParseInt(metaValue(input, "Size", "size"), 10, 64)
 	if err != nil {
 		return
 	}
 
-	m.DeleteKey = input["Deletekey"]
-	if m.DeleteKey == "" {
-		m.DeleteKey = input["Delete_key"]
-	}
-
-	m.Mimetype = input["Mimetype"]
-	m.Sha256sum = input["Sha256sum"]
-	m.AccessKey = input["AccessKey"]
+	m.DeleteKey = metaValue(input, "Deletekey", "deletekey", "Delete_key", "delete_key")
+	m.Mimetype = metaValue(input, "Mimetype", "mimetype")
+	m.Sha256sum = metaValue(input, "Sha256sum", "sha256sum")
+	m.AccessKey = metaValue(input, "AccessKey", "accesskey", "Accesskey")
 
 	return
 }
@@ -311,20 +325,26 @@ func (b S3Backend) Size(key string) (int64, error) {
 
 func (b S3Backend) List() ([]string, error) {
 	var output []string
-	input := &s3.ListObjectsInput{
+	input := &s3.ListObjectsV2Input{
 		Bucket: aws.String(b.bucket),
 	}
 
-	results, err := b.svc.ListObjects(context.Background(), input)
-	if err != nil {
-		return nil, err
-	}
+	for {
+		results, err := b.svc.ListObjectsV2(context.Background(), input)
+		if err != nil {
+			return nil, err
+		}
 
-	for _, object := range results.Contents {
-		output = append(output, *object.Key)
+		for _, object := range results.Contents {
+			if object.Key != nil {
+				output = append(output, *object.Key)
+			}
+		}
+		if results.IsTruncated == nil || !*results.IsTruncated || results.NextContinuationToken == nil {
+			return output, nil
+		}
+		input.ContinuationToken = results.NextContinuationToken
 	}
-
-	return output, nil
 }
 
 // NewS3Backend builds the backend from the same inputs as before. Region,

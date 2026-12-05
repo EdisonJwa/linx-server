@@ -110,6 +110,30 @@ func TestUnmapMetadataRoundTrip(t *testing.T) {
 	}
 }
 
+// TestUnmapMetadataSDKLowercaseKeys is the map HeadObject and GetObject actually
+// return: the SDK stores every user-metadata key in lower case. A reader that
+// only looks up "AccessKey" would treat a password-protected object as public
+// once Expiry and Size happened to be found under another spelling.
+func TestUnmapMetadataSDKLowercaseKeys(t *testing.T) {
+	got, err := unmapMetadata(map[string]string{
+		"expiry":    "1700000000",
+		"deletekey": "delete-key",
+		"size":      "42",
+		"mimetype":  "text/plain",
+		"sha256sum": "abc123",
+		"accesskey": "access-key",
+	})
+	if err != nil {
+		t.Fatalf("unmapMetadata returned an error: %v", err)
+	}
+	if got.DeleteKey != "delete-key" || got.AccessKey != "access-key" || got.Mimetype != "text/plain" || got.Sha256sum != "abc123" || got.Size != 42 {
+		t.Fatalf("unmapMetadata = %+v, want the lower-case keys", got)
+	}
+	if !got.Expiry.Equal(time.Unix(1700000000, 0)) {
+		t.Fatalf("Expiry = %v", got.Expiry)
+	}
+}
+
 // TestUnmapMetadataMissingFields pins that an object without the metadata this
 // backend writes is rejected instead of being read as a zero timestamp.
 func TestUnmapMetadataMissingFields(t *testing.T) {
