@@ -411,6 +411,10 @@ body .dialog .dialog__close.btn { position: absolute; top: var(--s-3); right: va
 .field--row-across > label { display: inline-flex; align-items: center; }
 /* a disabled field in that row keeps its size: the row never collapses or grows around it */
 .field--row-across .field__with-action { margin: 0; }
+/* a field the switch has not opened yet reads as not-yet-usable: same box, quieter ground, no
+   hover; toggling the switch changes only its colours, never the layout */
+.field--row-across input:disabled { background: var(--surface); color: var(--muted); cursor: not-allowed; }
+.field--row-across .btn:disabled { cursor: not-allowed; }
 /* in a narrow column (the paste page's side panel) three parts do not fit on one line: the label
    and the switch share the first line, the field takes the second. The row keeps one height in
    both states, so the switch still does not move. */

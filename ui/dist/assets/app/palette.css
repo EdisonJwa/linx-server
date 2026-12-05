@@ -4,10 +4,10 @@
    layout/layout.css, which resets --ly-scale. The faces arrive self-hosted under Fontsource's
    names (src/styles/fonts.css). */
 :root {
-  --p-bg: #f4f5f6; --p-surface: #e8eaec; --p-ink: #1b1d1f; --p-muted: #565a5e;
+  --p-bg: #ffffff; --p-surface: #f2f4f5; --p-ink: #16181a; --p-muted: #54585c;
   --p-accent: #2456d6; --p-accent-ink: #ffffff; --p-action: #2456d6; --p-action-ink: #ffffff;
-  --p-inv-bg: #1b1d1f; --p-inv-surface: #272a2d; --p-inv-ink: #f4f5f6; --p-inv-muted: #a4a8ac;
-  --p-inv-accent: #f4f5f6; --p-inv-accent-ink: #1b1d1f; --p-inv-action: #f4f5f6; --p-inv-action-ink: #1b1d1f;
+  --p-inv-bg: #16181a; --p-inv-surface: #23262a; --p-inv-ink: #ffffff; --p-inv-muted: #a8acb0;
+  --p-inv-accent: #ffffff; --p-inv-accent-ink: #16181a; --p-inv-action: #ffffff; --p-inv-action-ink: #16181a;
   --font-display: "Host Grotesk", system-ui, sans-serif;
   --font-text: "Host Grotesk", system-ui, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;

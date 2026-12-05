@@ -21,7 +21,7 @@ const shellSource = `<!doctype html>
     {{if .OGURL}}<meta property="og:url" content="{{.OGURL}}">
     {{end}}<meta name="twitter:card" content="summary_large_image">
     <link rel="icon" href="{{.Site.Path}}favicon.svg" type="image/svg+xml">
-    <meta name="theme-color" content="#f4f5f6">
+    <meta name="theme-color" content="#ffffff">
     <meta name="site-kind" content="software">
     <meta name="page-type" content="software">
     <link rel="stylesheet" href="{{.Site.Path}}assets/system.css">
