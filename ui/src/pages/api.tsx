@@ -2,7 +2,7 @@ import { CopyButton } from "@/components/ui/copy-button"
 import { bytes } from "@/lib/format"
 import { customPageHtml } from "@/lib/html"
 import { ToolPage } from "@/components/tool-page"
-import type { Site } from "@/lib/state"
+import { defaultExpiry, type Site } from "@/lib/state"
 
 // The API page: what a script can do with this instance, in the instance's own words (its address,
 // its size limit, and the way it takes keys). The text keeps a reading column of its own; from a wide
@@ -10,6 +10,12 @@ import type { Site } from "@/lib/state"
 export function ApiPage({ site }: { site: Site }) {
   const address = site.url.replace(/\/$/, "")
   const randomName = site.forceRandom ? "7z4h4ut" : "myphoto"
+  // The server's own default when Linx-Expiry is left out: the last choice it offers (never, when
+  // it offers no limit).
+  const omittedExpiry = defaultExpiry(site)
+  const expiryNote = omittedExpiry && omittedExpiry.seconds > 0
+    ? `Seconds until the file is removed. Left out, the instance's default of ${omittedExpiry.label} applies.`
+    : "Seconds until the file is removed. Left out, it never expires."
   // The key goes where the instance reads it: a header, or the HTTP Basic password (the user name
   // is not read). Without keys, no command carries one.
   const keyLine = site.auth === "header" ? ' -H "Linx-Api-Key: mysecretkey"' : site.auth === "basic" ? ' -u "anyuser:mysecretkey"' : ""
@@ -80,7 +86,7 @@ export function ApiPage({ site }: { site: Site }) {
           <p>Optional headers:</p>
           <dl className="api__headers">
             {site.forceRandom ? null : <><dt>Linx-Randomize: yes</dt><dd>Replace the name with random characters; the extension stays.</dd></>}
-            <dt>Linx-Expiry: 1200</dt><dd>Seconds until the file is removed. Left out, it never expires.</dd>
+            <dt>Linx-Expiry: 1200</dt><dd>{expiryNote}</dd>
             <dt>Linx-Delete-Key: mysecret</dt><dd>Choose the deletion key yourself.</dd>
             <dt>Linx-Access-Key: mysecret</dt><dd>Ask for a password before the file opens.</dd>
           </dl>

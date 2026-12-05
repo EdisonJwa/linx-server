@@ -4,11 +4,16 @@
    Every token below is the kit's (system.css): one scale for space, type, radius and colour, so a
    utility and a kit class always agree. Add no second scale here. */
 @import "tailwindcss/theme.css" layer(theme);
-@import "tailwindcss/utilities.css";
+@import "tailwindcss/utilities.css" source(none);
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
 @import "./styles/fonts.css";
 @import "./styles/components.css";
+
+/* Scan the app and shell sources so an earlier build cannot change the next one. */
+@source ".";
+@source "../index.html";
+@source "../public/assets";
 
 @theme inline {
   /* colour: the ground the element sits on (system.css, grounds) */

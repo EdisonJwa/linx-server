@@ -1,7 +1,7 @@
 // The server's API from the browser: uploads with progress, a paste, a delete. The shapes are the
 // ones the handlers answer (upload.go generateJSONresponse, pages.go oopsHandler: {"error": "..."}).
-import type { Site } from './state'
-import { bytes } from './format'
+import type { Site } from './state.ts'
+import { bytes } from './format.ts'
 
 export type ApiErrorCode = 'http' | 'unauthorized' | 'too-large' | 'empty' | 'network' | 'aborted' | 'bad-response'
 
@@ -53,9 +53,42 @@ const num = (v: unknown) => {
 }
 const str = (v: unknown) => (typeof v === 'string' ? v : '')
 
+const BAD_RESPONSE = 'The server sent an answer the page cannot read.'
+
+/** A JSON object out of a response body, or null when the body is something else. */
+function jsonObject(text: string): Record<string, unknown> | null {
+  const trimmed = text.trim()
+  if (!trimmed.startsWith('{')) return null
+  try {
+    const value: unknown = JSON.parse(trimmed)
+    return value !== null && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * The server's own words out of an error answer: {"error": "...", "code": "..."} on a current
+ * server, or a line of plain text on an older one. An HTML error page (an older server answering
+ * a browser request) is a page, not a message, and is left out.
+ */
+function errorInfo(text: string): { message: string; code: string } {
+  const json = jsonObject(text)
+  if (json) return { message: str(json.error), code: str(json.code) }
+  const plain = text.trim()
+  if (!plain || plain.startsWith('<') || plain.startsWith('{') || plain.startsWith('[')) {
+    return { message: '', code: '' }
+  }
+  return { message: plain.replace(/^Could not upload file:\s*/, ''), code: '' }
+}
+
+function isAbortError(err: unknown): boolean {
+  return err !== null && typeof err === 'object' && 'name' in err && (err as { name?: unknown }).name === 'AbortError'
+}
+
 function parseResult(raw: unknown): UploadResult {
   const r = (raw ?? {}) as Record<string, unknown>
-  if (!str(r.filename) || !str(r.url)) throw new ApiError('The server sent an answer the page cannot read.', 'bad-response')
+  if (!str(r.filename) || !str(r.url)) throw new ApiError(BAD_RESPONSE, 'bad-response')
   return {
     url: str(r.url),
     directUrl: str(r.direct_url),
@@ -69,22 +102,31 @@ function parseResult(raw: unknown): UploadResult {
   }
 }
 
-/** The server's own words out of an error answer: {"error": "..."} or a line of text. */
+/** A successful answer's body as the result it names. */
+function parseBody(text: string): UploadResult {
+  const json = jsonObject(text)
+  if (!json) throw new ApiError(BAD_RESPONSE, 'bad-response')
+  return parseResult(json)
+}
+
+/** The server's own words out of an error answer, with a fallback for a body that has none. */
+function responseError(status: number, text: string, unauthorized: string): ApiError {
+  const info = errorInfo(text)
+  let message = info.message
+  if (!message) message = status === 401 ? unauthorized : `The server answered ${status}.`
+  return new ApiError(message, status === 401 ? 'unauthorized' : 'http', status)
+}
+
+/** The server's own words out of an XHR error answer: {"error": "..."} or a line of text. */
 function errorFrom(xhr: XMLHttpRequest): ApiError {
   const status = xhr.status
-  const text = (xhr.responseText || '').trim()
-  let message = ''
-  if (text.startsWith('{')) {
-    try {
-      message = str((JSON.parse(text) as Record<string, unknown>).error)
-    } catch {
-      /* not JSON after all: the text below */
-    }
-  }
-  if (!message) message = text.replace(/^Could not upload file:\s*/, '')
-  if (status === 401) return new ApiError('This upload needs an API key.', 'unauthorized', status)
-  if (!message) message = status ? `The server answered ${status}.` : 'The server could not be reached.'
-  return new ApiError(message, status ? 'http' : 'network', status)
+  const info = errorInfo(xhr.responseText || '')
+  if (status === 401) return new ApiError(info.message || 'This upload needs an API key.', 'unauthorized', status)
+  return new ApiError(
+    info.message || (status ? `The server answered ${status}.` : 'The server could not be reached.'),
+    status ? 'http' : 'network',
+    status,
+  )
 }
 
 function authHeaders(xhr: XMLHttpRequest, apiKey?: string) {
@@ -109,6 +151,10 @@ export function uploadFile(
       reject(new ApiError(`The file is larger than the ${bytes(site.maxSize)} limit.`, 'too-large', 413))
       return
     }
+    if (signal?.aborted) {
+      reject(new ApiError('The upload was canceled.', 'aborted'))
+      return
+    }
     const xhr = new XMLHttpRequest()
     const abort = () => {
       xhr.abort()
@@ -124,15 +170,21 @@ export function uploadFile(
     xhr.upload.onprogress = (e) => {
       if (e.lengthComputable) onProgress({ fraction: e.loaded / e.total, sent: e.loaded, length: e.total })
     }
-    xhr.onerror = () => reject(new ApiError('The upload did not reach the server.', 'network'))
-    xhr.onabort = () => reject(new ApiError('The upload was canceled.', 'aborted'))
+    xhr.onerror = () => {
+      signal?.removeEventListener('abort', abort)
+      reject(new ApiError('The upload did not reach the server.', 'network'))
+    }
+    xhr.onabort = () => {
+      signal?.removeEventListener('abort', abort)
+      reject(new ApiError('The upload was canceled.', 'aborted'))
+    }
     xhr.onload = () => {
       signal?.removeEventListener('abort', abort)
       if (xhr.status >= 200 && xhr.status < 300) {
         try {
-          resolve(parseResult(JSON.parse(xhr.responseText)))
+          resolve(parseBody(xhr.responseText))
         } catch (err) {
-          reject(err instanceof ApiError ? err : new ApiError('The server sent an answer the page cannot read.', 'bad-response'))
+          reject(err instanceof ApiError ? err : new ApiError(BAD_RESPONSE, 'bad-response'))
         }
       } else {
         reject(errorFrom(xhr))
@@ -161,75 +213,102 @@ export async function pasteText(
   try {
     res = await fetch(site.path + 'upload', { method: 'POST', headers, body: form, signal, credentials: 'same-origin' })
   } catch (err) {
-    if (err instanceof DOMException && err.name === 'AbortError') throw new ApiError('The paste was canceled.', 'aborted')
+    if (isAbortError(err)) throw new ApiError('The paste was canceled.', 'aborted')
     throw new ApiError('The paste did not reach the server.', 'network')
   }
   const text = await res.text()
-  if (!res.ok) {
-    let message = ''
-    try {
-      message = str((JSON.parse(text) as Record<string, unknown>).error)
-    } catch {
-      /* plain text below */
-    }
-    message ||= text.trim() || `The server answered ${res.status}.`
-    throw new ApiError(message.replace(/^Could not upload file:\s*/, ''), res.status === 401 ? 'unauthorized' : 'http', res.status)
-  }
-  return parseResult(JSON.parse(text))
+  if (!res.ok) throw responseError(res.status, text, 'This paste needs an API key.')
+  return parseBody(text)
 }
 
-/** Remove an upload with its deletion key. */
+/**
+ * Remove an upload with its deletion key. The delete route answers 401 with JSON when it refuses a
+ * key: code "api_key_required" when the instance wants an API key, "invalid_delete_key" when the
+ * deletion key itself is wrong. The server's error line is shown, and older servers (an HTML page)
+ * fall back to a plain sentence.
+ */
 export async function deleteFile(site: Site, filename: string, deleteKey: string, apiKey?: string, signal?: AbortSignal): Promise<void> {
-  const headers: Record<string, string> = { 'Linx-Delete-Key': deleteKey }
+  const headers: Record<string, string> = { Accept: 'application/json', 'Linx-Delete-Key': deleteKey }
   if (apiKey) headers['Linx-Api-Key'] = apiKey
-  const res = await fetch(site.path + encodeURIComponent(filename), { method: 'DELETE', headers, signal, credentials: 'same-origin' })
-  if (!res.ok) {
-    throw new ApiError(res.status === 401 ? 'This delete needs an API key.' : 'The file was not deleted.', res.status === 401 ? 'unauthorized' : 'http', res.status)
+  let res: Response
+  try {
+    res = await fetch(site.path + encodeURIComponent(filename), { method: 'DELETE', headers, signal, credentials: 'same-origin' })
+  } catch (err) {
+    if (isAbortError(err)) throw new ApiError('The delete was canceled.', 'aborted')
+    throw new ApiError('The delete did not reach the server.', 'network')
   }
+  if (res.ok) return
+  const info = errorInfo(await res.text())
+  let message = info.message
+  if (!message) {
+    if (res.status === 401) {
+      message = info.code === 'api_key_required'
+        ? 'This delete needs an API key.'
+        : info.code === 'invalid_delete_key'
+          ? 'The deletion key is wrong.'
+          : 'The deletion key was refused.'
+    } else {
+      message = 'The file was not deleted.'
+    }
+  }
+  throw new ApiError(message, res.status === 401 ? 'unauthorized' : 'http', res.status)
 }
 
-/** Ask the server to fetch a URL and store it (only when the instance allows remote uploads). */
+/**
+ * Ask the server to fetch a URL and store it (only when the instance allows remote uploads). A POST
+ * keeps the URL out of the query string; a browser request must say who it is (X-Requested-With), as
+ * the server refuses a state-changing browser request that carries neither Origin nor Referer.
+ */
 export async function uploadRemote(
   site: Site,
   url: string,
   opts: Pick<UploadOptions, 'expiry' | 'randomize' | 'accessKey' | 'apiKey'>,
   signal?: AbortSignal,
 ): Promise<UploadResult> {
-  const query = new URLSearchParams({ url })
-  if (opts.randomize) query.set('randomize', 'yes')
-  if (opts.expiry > 0) query.set('expiry', String(opts.expiry))
-  const headers: Record<string, string> = { Accept: 'application/json' }
-  if (opts.accessKey) headers['Linx-Access-Key'] = opts.accessKey
+  const body = new URLSearchParams({ url })
+  if (opts.randomize) body.set('randomize', 'yes')
+  if (opts.expiry > 0) body.set('expiry', String(opts.expiry))
+  if (opts.accessKey) body.set('access_key', opts.accessKey)
+  const headers: Record<string, string> = {
+    Accept: 'application/json',
+    'Content-Type': 'application/x-www-form-urlencoded',
+    'X-Requested-With': 'linx',
+  }
   if (opts.apiKey) headers['Linx-Api-Key'] = opts.apiKey
   let res: Response
   try {
-    res = await fetch(site.path + 'upload?' + query, { headers, signal, credentials: 'same-origin', cache: 'no-store' })
+    res = await fetch(site.path + 'upload/remote', {
+      method: 'POST',
+      headers,
+      body,
+      signal,
+      credentials: 'same-origin',
+      cache: 'no-store',
+    })
   } catch (err) {
-    if (err instanceof DOMException && err.name === 'AbortError') throw new ApiError('The fetch was canceled.', 'aborted')
+    if (isAbortError(err)) throw new ApiError('The fetch was canceled.', 'aborted')
     throw new ApiError('The request did not reach the server.', 'network')
   }
   const text = await res.text()
-  if (!res.ok) {
-    let message = ''
-    try {
-      message = str((JSON.parse(text) as Record<string, unknown>).error)
-    } catch {
-      /* plain text below */
-    }
-    throw new ApiError(message.replace(/^Could not upload file:\s*/, '') || `The server answered ${res.status}.`, res.status === 401 ? 'unauthorized' : 'http', res.status)
-  }
-  return parseResult(JSON.parse(text))
+  if (!res.ok) throw responseError(res.status, text, 'This fetch needs an API key.')
+  return parseBody(text)
 }
 
 /**
  * With HTTP Basic keys the browser keeps the key itself. A HEAD to /auth makes it ask for the key
  * when it has none, and answers 401 while the visitor still holds back: true once it may go on.
+ * An abort while the browser is asking (the visitor canceled the upload meanwhile) is canceled,
+ * not a missing key.
  */
 export async function askBrowserAuth(site: Site, signal?: AbortSignal): Promise<boolean> {
+  if (signal?.aborted) throw new ApiError('The request was canceled.', 'aborted')
   try {
     const res = await fetch(site.path + 'auth', { method: 'HEAD', signal, credentials: 'same-origin', cache: 'no-store' })
+    if (signal?.aborted) throw new ApiError('The request was canceled.', 'aborted')
     return res.status !== 401
-  } catch {
+  } catch (err) {
+    if (err instanceof ApiError) throw err
+    if (signal?.aborted || isAbortError(err)) throw new ApiError('The request was canceled.', 'aborted')
     return false
   }
 }

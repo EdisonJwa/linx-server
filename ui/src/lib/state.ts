@@ -71,26 +71,62 @@ export type AppState = { page: Page; site: Site }
 
 const STATE_ID = 'linx-state'
 
+/**
+ * The expiry the server applies when a request leaves it out: the last choice it offers. The
+ * server marks that option as its default (0, "never", when no maximum is configured).
+ */
+export function defaultExpiry(site: Site): ExpiryOption | undefined {
+  return site.expiry.at(-1)
+}
+
 /** Join the instance's prefix with a path ("paste/", "upload/", a file name). */
 export function siteUrl(site: Site, path = ''): string {
   return site.path + path
 }
 
+/** The path the document was served from; undefined where there is no document (tests). */
+export function currentPathname(): string | undefined {
+  return typeof window === 'undefined' ? undefined : window.location.pathname
+}
+
+const cleanPath = (value: string) => {
+  // The browser percent-encodes a path ("About Us" becomes "About%20Us"); the nav href is the
+  // server's own text. Decoding both makes the two comparable without changing a slash.
+  let decoded = value
+  try {
+    decoded = decodeURI(value)
+  } catch {
+    /* not valid percent-encoding: compare the text as it is */
+  }
+  return decoded.replace(/\/+$/, '') || '/'
+}
+
+/** A path relative to the instance's prefix, or null when it is outside that prefix. */
+function siteRelative(value: string, site: Site): string | null {
+  const target = cleanPath(value)
+  const base = cleanPath(site.path)
+  if (target === base) return ''
+  if (base !== '/' && target.startsWith(base + '/')) return target.slice(base.length + 1)
+  if (base === '/') return target.replace(/^\/+/, '')
+  if (!target.startsWith('/')) return target.replace(/^\/+/, '')
+  return null
+}
+
 /**
  * Whether a nav link points at the page being shown. The link's path is taken against the
  * instance's prefix, so "/linx/paste/" is the paste page of a site at "/linx/" and a "/paste/"
- * outside that prefix is not.
+ * outside that prefix is not. A custom page is marked by the address the browser is actually on,
+ * not by guessing a route from its display name ("About us" is served at "about_us/").
  */
-export function isNavCurrent(href: string, site: Site, current: Page['kind'], name?: string): boolean {
-  const clean = (value: string) => value.replace(/\/+$/, '') || '/'
-  const target = clean(href)
-  const base = clean(site.path)
-  let relative: string
-  if (target === base) relative = ''
-  else if (base !== '/' && target.startsWith(base + '/')) relative = target.slice(base.length + 1)
-  else if (base === '/') relative = target.replace(/^\/+/, '')
-  else if (!target.startsWith('/')) relative = target.replace(/^\/+/, '')
-  else return false
+export function isNavCurrent(
+  href: string,
+  site: Site,
+  current: Page['kind'],
+  name?: string,
+  pathname: string | undefined = currentPathname(),
+): boolean {
+  const relative = siteRelative(href, site)
+  if (relative === null) return false
 
   const last = relative.split('/').pop() ?? ''
   switch (current) {
@@ -101,8 +137,17 @@ export function isNavCurrent(href: string, site: Site, current: Page['kind'], na
     case 'api':
       return last.toLowerCase() === 'api'
     case 'custom': {
+      if (pathname) {
+        const shown = siteRelative(pathname, site)
+        if (shown !== null) return shown === relative
+      }
+      // no address to compare (a test or a lab): the display name is all there is
       const named = (name ?? '').trim().toLowerCase()
-      return named !== '' && (last.toLowerCase() === named || last.toLowerCase() === named.replace(/\s+/g, '-'))
+      return named !== '' && (
+        last.toLowerCase() === named ||
+        last.toLowerCase() === named.replace(/\s+/g, '_') ||
+        last.toLowerCase() === named.replace(/\s+/g, '-')
+      )
     }
     default:
       return false

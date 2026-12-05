@@ -1,6 +1,6 @@
 {
   "index.html": {
-    "file": "app/index-CR_kl8MA.js",
+    "file": "app/index-BH55qhGh.js",
     "name": "index",
     "src": "index.html",
     "isEntry": true,
@@ -9,7 +9,7 @@
       "src/lib/detect.ts"
     ],
     "css": [
-      "app/index-CrFB6p6T.css"
+      "app/index-QbTDJCbH.css"
     ],
     "assets": [
       "app/host-grotesk-latin-ext-wght-normal-B8jkyusk.woff2",
@@ -55,7 +55,7 @@
     "src": "node_modules/@fontsource-variable/jetbrains-mono/files/jetbrains-mono-vietnamese-wght-normal.woff2"
   },
   "node_modules/highlight.js/es/common.js": {
-    "file": "app/common-CprqqfzR.js",
+    "file": "app/common-Dwd2ouNO.js",
     "name": "common",
     "src": "node_modules/highlight.js/es/common.js",
     "isDynamicEntry": true,
@@ -64,7 +64,7 @@
     ]
   },
   "src/lib/detect.ts": {
-    "file": "app/detect-D92ZDCnN.js",
+    "file": "app/detect-CdUritUW.js",
     "name": "detect",
     "src": "src/lib/detect.ts",
     "isDynamicEntry": true,

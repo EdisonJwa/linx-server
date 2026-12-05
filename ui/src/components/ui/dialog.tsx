@@ -63,7 +63,7 @@ function DialogClose({ asChild = false, ...props }: React.ComponentProps<"button
   return <Comp data-slot="dialog-close" onClick={() => setOpen(false)} {...props} />
 }
 
-function DialogContent({ className, children, ...props }: React.ComponentProps<"dialog">) {
+function DialogContent({ className, children, onClose, onClick, ...props }: React.ComponentProps<"dialog">) {
   const { open, setOpen } = useDialog()
   const ref = React.useRef<HTMLDialogElement | null>(null)
   React.useEffect(() => {
@@ -77,16 +77,18 @@ function DialogContent({ className, children, ...props }: React.ComponentProps<"
       data-slot="dialog-content"
       ref={ref}
       className={cn("dialog", className)}
+      {...props}
       onClose={(event) => {
-        // Esc, a form method="dialog", or a close() from elsewhere: the state follows the element
-        props.onClose?.(event)
+        // Esc, a form method="dialog", or a close() from elsewhere closes the native element first:
+        // the caller's own work runs, and the React state follows so the dialog can open again.
+        onClose?.(event)
         setOpen(false)
       }}
       onClick={(event) => {
+        onClick?.(event)
         // a press on the backdrop lands on the dialog element itself, outside its panel
         if (event.target === event.currentTarget) setOpen(false)
       }}
-      {...props}
     >
       <Button variant="ghost" size="icon-sm" className="dialog__close" aria-label="Close" onClick={() => setOpen(false)}>
         <XIcon aria-hidden="true" />

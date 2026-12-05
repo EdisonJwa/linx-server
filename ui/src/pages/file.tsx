@@ -13,7 +13,7 @@ import { ApiError, askBrowserAuth, deleteFile, pasteText, type UploadResult } fr
 import { expiryDate, expiryWords } from "@/lib/format"
 import { demoteHeadings } from "@/lib/html"
 import { ToolPage } from "@/components/tool-page"
-import type { FileInfo, Site } from "@/lib/state"
+import { defaultExpiry, type FileInfo, type Site } from "@/lib/state"
 
 // The page of one file: its name and facts, what to do with it, and the file itself when the browser
 // can show it (text, markdown, a story, a picture, sound, video, a PDF) or a download when it cannot.
@@ -110,7 +110,7 @@ function CopyForm({ site, file }: { site: Site; file: FileInfo }) {
   const [content, setContent] = useState(file.content ?? "")
   const [filename, setFilename] = useState("")
   const [extension, setExtension] = useState(file.extension || "txt")
-  const [expiry, setExpiry] = useState(() => site.expiry.at(-1)?.seconds ?? 0)
+  const [expiry, setExpiry] = useState(() => defaultExpiry(site)?.seconds ?? 0)
   const [locked, setLocked] = useState(file.protected === true)
   const [accessKey, setAccessKey] = useState("")
   const [apiKey, setApiKey] = useState(() => sessionStorage.getItem("linx-api-key") ?? "")
@@ -288,6 +288,9 @@ function DeleteDialog({
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const keepRef = useRef<HTMLButtonElement | null>(null)
+  // The request's own guard: while it is in flight the dialog may be dismissed, and reopening it
+  // must not let a second submit start over the first.
+  const busyRef = useRef(false)
 
   // The safe answer has the focus as soon as the dialog is up (React's autoFocus ran when the page
   // mounted, with the dialog still closed).
@@ -296,7 +299,7 @@ function DeleteDialog({
   }, [open])
 
   const close = (next: boolean) => {
-    if (!next) {
+    if (!next && !busyRef.current) {
       setKey("")
       setError(null)
       setBusy(false)
@@ -308,14 +311,17 @@ function DeleteDialog({
     event.preventDefault()
     // one guard for both ways in (the button, and Enter in either field): a second submit while the
     // first is in flight does nothing
-    if (busy || !key.trim()) return
+    if (busyRef.current || !key.trim()) return
+    busyRef.current = true
     setBusy(true)
     setError(null)
     try {
       await deleteFile(site, file.name, key, site.auth === "header" && apiKey ? apiKey : undefined)
+      busyRef.current = false
       close(false)
       onDeleted()
     } catch (err) {
+      busyRef.current = false
       setError(err instanceof ApiError ? err.message : "The file was not deleted.")
       setBusy(false)
     }

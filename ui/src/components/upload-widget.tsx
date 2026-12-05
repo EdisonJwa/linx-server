@@ -9,10 +9,11 @@ import { Field } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { Progress } from "@/components/ui/progress"
 import { Switch } from "@/components/ui/switch"
-import { ApiError, askBrowserAuth, deleteFile, uploadFile, uploadRemote, type UploadResult } from "@/lib/api"
+import { ApiError, askBrowserAuth, deleteFile, uploadFile, uploadRemote, type UploadOptions, type UploadResult } from "@/lib/api"
 import { announce } from "@/lib/announce"
 import { bytes, expiryWords } from "@/lib/format"
-import type { Site } from "@/lib/state"
+import { defaultExpiry, type Site } from "@/lib/state"
+import { UploadQueue } from "@/lib/upload-queue"
 
 // The upload window: the page's product and the hero's picture. Files come in by drop, paste, the
 // file picker or a URL; each one gets a row with its link, and the card at the window's foot holds
@@ -39,7 +40,7 @@ export function UploadWidget({ site }: { site: Site }) {
   const nextId = useRef(1)
   const [items, setItems] = useState<Item[]>([])
   const [over, setOver] = useState(false)
-  const [expiry, setExpiry] = useState(() => site.expiry.at(-1)?.seconds ?? 0)
+  const [expiry, setExpiry] = useState(() => defaultExpiry(site)?.seconds ?? 0)
   const [randomize, setRandomize] = useState(true)
   const [locked, setLocked] = useState(false)
   const [accessKey, setAccessKey] = useState("")
@@ -48,6 +49,11 @@ export function UploadWidget({ site }: { site: Site }) {
   const [remoteUrl, setRemoteUrl] = useState("")
   const [fetching, setFetching] = useState(false)
   const [pendingDelete, setPendingDelete] = useState<Item | null>(null)
+  const [deleting, setDeleting] = useState(false)
+  // the click guard, so a second press lands before React has rendered the disabled button
+  const deletingRef = useRef(false)
+  // file uploads run through the queue (three at a time); each keeps the options it was given
+  const [queue] = useState(() => new UploadQueue<UploadOptions>(MAX_AT_ONCE))
 
   const update = (id: number, patch: Partial<Item>) => setItems((list) => list.map((item) => (item.id === id ? { ...item, ...patch } : item)))
   const active = items.filter((item) => item.state === "uploading").length
@@ -56,7 +62,7 @@ export function UploadWidget({ site }: { site: Site }) {
   const latest = items.find((item) => item.state === "done" || item.state === "error")
   const busy = items.some((item) => item.state === "uploading" || item.state === "queued")
 
-  const options = () => ({
+  const options = (): UploadOptions => ({
     expiry,
     randomize: randomize && !site.forceRandom,
     accessKey: locked && accessKey ? accessKey : undefined,
@@ -72,22 +78,21 @@ export function UploadWidget({ site }: { site: Site }) {
     return false
   }
 
-  async function runUpload(item: Item, file: File) {
-    const controller = new AbortController()
-    update(item.id, { state: "uploading", controller, progress: 0 })
+  async function runUpload(item: Item, file: File, opts: UploadOptions, signal: AbortSignal) {
+    update(item.id, { state: "uploading", progress: 0 })
     try {
-      if (site.auth === "basic" && !(await askBrowserAuth(site))) {
+      if (site.auth === "basic" && !(await askBrowserAuth(site, signal))) {
         throw new ApiError("This upload needs the instance's key.", "unauthorized", 401)
       }
-      const result = await uploadFile(site, file, options(), (p) => update(item.id, { progress: p.fraction }), controller.signal)
-      update(item.id, { state: "done", result, progress: 1, controller: null })
+      const result = await uploadFile(site, file, opts, (p) => update(item.id, { progress: p.fraction }), signal)
+      update(item.id, { state: "done", result, progress: 1 })
       const copied = await writeClipboard(result.url)
       toast.success(copied ? `Copied the link to ${result.filename}` : `${result.filename} is online`, {
         description: `Expires ${expiryWords(result.expiry)}.`,
       })
     } catch (err) {
       const canceled = err instanceof ApiError && err.code === "aborted"
-      update(item.id, { state: canceled ? "canceled" : "error", error: canceled ? null : messageOf(err), controller: null })
+      update(item.id, { state: canceled ? "canceled" : "error", error: canceled ? null : messageOf(err) })
       if (!canceled) {
         // said out loud too: the row's own words can be below the fold of a short window
         const message = messageOf(err)
@@ -110,16 +115,28 @@ export function UploadWidget({ site }: { site: Site }) {
 
   function addFiles(files: File[]) {
     if (!files.length || !passwordReady()) return
-    const queue: { item: Item; file: File }[] = []
     for (const file of files) {
       const item: Item = { id: nextId.current++, name: file.name, size: file.size, state: "queued", progress: 0, result: null, error: null, controller: null }
       setItems((list) => [item, ...list])
-      queue.push({ item, file })
+      // The queue holds this file's own copy of the form's choices: editing the form while it waits
+      // does not change what the file is uploaded with.
+      queue.add({
+        id: item.id,
+        options: { ...options() },
+        start: (opts, signal) => runUpload(item, file, opts, signal),
+      })
     }
-    // a few at a time, so one slow file does not hold the rest behind it
-    queue.slice(0, Math.max(0, MAX_AT_ONCE - active)).forEach(({ item, file }) => void runUpload(item, file))
-    queue.slice(Math.max(0, MAX_AT_ONCE - active)).forEach(({ item, file }) => setTimeout(() => void runUpload(item, file), 0))
     reveal()
+  }
+
+  // A waiting file leaves the line; a running one is aborted through its own signal, and the
+  // request's catch marks it canceled (including while the browser's key prompt is up).
+  function cancel(item: Item) {
+    if (item.controller) {
+      item.controller.abort()
+      return
+    }
+    if (queue.cancel(item.id) === "queued") update(item.id, { state: "canceled" })
   }
 
   // Listeners added once call the addFiles of the latest render, which alone knows the options.
@@ -179,34 +196,45 @@ export function UploadWidget({ site }: { site: Site }) {
   async function fetchRemote() {
     const url = remoteUrl.trim()
     if (!url || !passwordReady()) return
-    const item: Item = { id: nextId.current++, name: url, size: 0, state: "uploading", progress: 0, result: null, error: null, controller: null }
+    const controller = new AbortController()
+    const opts = { ...options() }
+    const item: Item = { id: nextId.current++, name: url, size: 0, state: "uploading", progress: 0, result: null, error: null, controller }
     setItems((list) => [item, ...list])
     setFetching(true)
     try {
-      if (site.auth === "basic" && !(await askBrowserAuth(site))) throw new ApiError("This fetch needs the instance's key.", "unauthorized", 401)
-      const result = await uploadRemote(site, url, options())
-      update(item.id, { state: "done", result, progress: 1 })
+      if (site.auth === "basic" && !(await askBrowserAuth(site, controller.signal))) {
+        throw new ApiError("This fetch needs the instance's key.", "unauthorized", 401)
+      }
+      const result = await uploadRemote(site, url, opts, controller.signal)
+      update(item.id, { state: "done", result, progress: 1, controller: null })
       setRemoteUrl("")
       toast.success(`Fetched ${result.filename}`, { description: `Expires ${expiryWords(result.expiry)}.` })
     } catch (err) {
+      const canceled = err instanceof ApiError && err.code === "aborted"
       const message = messageOf(err)
-      update(item.id, { state: "error", error: message })
-      toast.error("The file was not fetched", { description: message })
+      update(item.id, { state: canceled ? "canceled" : "error", error: canceled ? null : message, controller: null })
+      if (!canceled) toast.error("The file was not fetched", { description: message })
     } finally {
       setFetching(false)
     }
   }
 
   async function remove(item: Item) {
-    if (!item.result) return
+    if (!item.result || deletingRef.current) return
+    deletingRef.current = true
+    setDeleting(true)
     try {
       await deleteFile(site, item.result.filename, item.result.deleteKey, options().apiKey)
       update(item.id, { state: "deleted" })
       toast.success(`Deleted ${item.result.filename}`)
     } catch (err) {
       toast.error(`The file was not deleted`, { description: messageOf(err) })
+    } finally {
+      deletingRef.current = false
+      setDeleting(false)
+      // a confirmation that was dismissed meanwhile stays dismissed; a newer one is left alone
+      setPendingDelete((current) => (current?.id === item.id ? null : current))
     }
-    setPendingDelete(null)
   }
 
   const slim = items.length > 0
@@ -333,7 +361,7 @@ export function UploadWidget({ site }: { site: Site }) {
 
         <ul className="uploads" aria-label="Your uploads" ref={listRef}>
           {items.map((item) => (
-            <UploadRow key={item.id} item={item} site={site} onCancel={() => item.controller?.abort()} onDelete={() => setPendingDelete(item)} />
+            <UploadRow key={item.id} item={item} site={site} onCancel={() => cancel(item)} onDelete={() => setPendingDelete(item)} />
           ))}
           {busy ? <li className="sr-only" role="status">{active ? `${active} upload${active === 1 ? "" : "s"} in progress` : "Uploads waiting"}</li> : null}
         </ul>
@@ -363,9 +391,9 @@ export function UploadWidget({ site }: { site: Site }) {
           <DialogDescription id="delete-description">Its link stops working at once. This cannot be undone.</DialogDescription>
           <DialogFooter>
             <DialogClose asChild>
-              <Button variant="secondary" autoFocus>Keep the file</Button>
+              <Button variant="secondary" autoFocus disabled={deleting}>Keep the file</Button>
             </DialogClose>
-            <Button variant="destructive" onClick={() => pendingDelete && void remove(pendingDelete)}>
+            <Button variant="destructive" disabled={deleting} aria-busy={deleting || undefined} onClick={() => pendingDelete && void remove(pendingDelete)}>
               <Trash2Icon aria-hidden="true" />
               Delete file
             </Button>
@@ -399,7 +427,7 @@ function UploadRow({ item, site, onCancel, onDelete }: { item: Item; site: Site;
         </div>
       </div>
       <div className="upload__actions">
-        {item.state === "uploading" ? (
+        {item.state === "uploading" || item.state === "queued" ? (
           <Button type="button" variant="ghost" size="sm" onClick={onCancel}>Cancel</Button>
         ) : null}
         {item.state === "queued" ? <span className="upload__meta">Waiting</span> : null}

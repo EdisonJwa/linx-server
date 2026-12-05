@@ -10,7 +10,7 @@ import { ApiError, askBrowserAuth, pasteText, type UploadResult } from "@/lib/ap
 import { bytes, expiryWords } from "@/lib/format"
 import type { TextKind } from "@/lib/detect"
 import { ToolPage } from "@/components/tool-page"
-import type { Site } from "@/lib/state"
+import { defaultExpiry, type Site } from "@/lib/state"
 
 type FieldName = "text" | "extension" | "password"
 /** A problem with one field (shown under it) or with the request (shown above the button). */
@@ -26,7 +26,7 @@ export function PastePage({ site }: { site: Site }) {
   const [customType, setCustomType] = useState("")
   const [guess, setGuess] = useState<TextKind | null>(null)
   const [picked, setPicked] = useState<TextKind | null>(null)
-  const [expiry, setExpiry] = useState(() => site.expiry.at(-1)?.seconds ?? 0)
+  const [expiry, setExpiry] = useState(() => defaultExpiry(site)?.seconds ?? 0)
   const [locked, setLocked] = useState(false)
   const [accessKey, setAccessKey] = useState("")
   const [apiKey, setApiKey] = useState(() => sessionStorage.getItem("linx-api-key") ?? "")

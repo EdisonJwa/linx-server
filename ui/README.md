@@ -59,9 +59,8 @@ npm run lint       # oxlint on src/
 ```
 
 After any change under `src/` or `public/`, run `npm run build` and commit
-`dist/` with it: a stale `dist/` is what a `go build` ships. Never commit a
-build made with `VITE_LAB=1` (it carries the sample state) — CI checks for
-the manifest's entry module and runs the tests against a fresh build.
+`dist/` with it. Build with `VITE_LAB` unset to exclude sample state. CI
+rebuilds the assets and checks that they match the embedded copy.
 
 Nothing is inlined as a `data:` URL (`assetsInlineLimit: 0`): the server's
 default Content-Security-Policy allows fonts from this origin only.
