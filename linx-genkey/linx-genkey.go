@@ -2,31 +2,61 @@ package main
 
 import (
 	"bufio"
-	"encoding/base64"
+	"errors"
 	"fmt"
+	"io"
 	"os"
+	"strings"
 
-	"golang.org/x/crypto/scrypt"
+	"github.com/andreimarcu/linx-server/auth/apikeys"
 )
 
-const (
-	scryptSalt   = "linx-server"
-	scryptN      = 16384
-	scryptr      = 8
-	scryptp      = 1
-	scryptKeyLen = 32
-)
+var errNoInput = errors.New("no key provided on standard input")
 
-func main() {
-	fmt.Printf("Enter key to hash: ")
-
-	scanner := bufio.NewScanner(os.Stdin)
-	scanner.Scan()
-
-	checkKey, err := scrypt.Key([]byte(scanner.Text()), []byte(scryptSalt), scryptN, scryptr, scryptp, scryptKeyLen)
-	if err != nil {
-		return
+// readKeyLine reads exactly one line (without its trailing newline) from r.
+// It reports an error when the input ends before a line is available, or when
+// the scanner itself fails.
+func readKeyLine(r io.Reader) (string, error) {
+	scanner := bufio.NewScanner(r)
+	if !scanner.Scan() {
+		if err := scanner.Err(); err != nil {
+			return "", fmt.Errorf("failed to read key: %v", err)
+		}
+		return "", errNoInput
 	}
 
-	fmt.Println(base64.StdEncoding.EncodeToString(checkKey))
+	return scanner.Text(), nil
+}
+
+// generateKey turns a key into a salted auth-file line. It refuses empty or
+// whitespace-only keys so linx-genkey can never mint a degenerate credential.
+func generateKey(key string) (string, error) {
+	if strings.TrimSpace(key) == "" {
+		return "", errors.New("refusing to hash an empty or whitespace-only key")
+	}
+
+	return apikeys.GenerateKey(key)
+}
+
+func main() {
+	if fi, err := os.Stdin.Stat(); err == nil && fi.Mode()&os.ModeCharDevice != 0 {
+		fmt.Fprint(os.Stderr, "Enter key to hash: ")
+	}
+
+	key, err := readKeyLine(os.Stdin)
+	if err != nil {
+		fatalf("%v", err)
+	}
+
+	line, err := generateKey(key)
+	if err != nil {
+		fatalf("%v", err)
+	}
+
+	fmt.Println(line)
+}
+
+func fatalf(format string, args ...any) {
+	fmt.Fprintf(os.Stderr, "linx-genkey: "+format+"\n", args...)
+	os.Exit(1)
 }
