@@ -46,7 +46,24 @@ docker run --rm -p 8080:8080 \
 The image listens on `0.0.0.0:8080` and keeps files under `/data/files` and
 metadata under `/data/meta`. Every argument after the image name is a
 command-line flag; pass `-config /data/linx-server.conf` (with the file
-mounted) to configure it from a file instead.
+mounted) to configure it from a file instead. A compose file:
+
+```yaml
+services:
+  linx-server:
+    image: ghcr.io/edisonjwa/linx-server:latest
+    command: -config /data/linx-server.conf
+    volumes:
+      - ./files:/data/files
+      - ./meta:/data/meta
+      - ./linx-server.conf:/data/linx-server.conf
+    ports:
+      - "8080:8080"
+    restart: unless-stopped
+```
+
+The two data directories are bind-mounted here; the entrypoint takes care of
+their ownership (below), so the host side needs no preparation.
 
 The server runs as uid 65534 (`nobody`). Started as root, the image's
 entrypoint gives `/data/files` and `/data/meta` to that uid and sets
