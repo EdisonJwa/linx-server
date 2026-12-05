@@ -6,7 +6,10 @@ import (
 	"bytes"
 	"compress/gzip"
 	"encoding/base64"
+	"encoding/binary"
+	"errors"
 	"fmt"
+	"io"
 	"strings"
 	"testing"
 	"time"
@@ -173,6 +176,114 @@ func TestListArchiveFilesZip(t *testing.T) {
 	files := listBytes(t, "application/zip", data)
 	if strings.Join(files, ",") != "a.txt,dir/b.txt,dir/c.txt" {
 		t.Fatalf("listed %v, expected %v", files, names)
+	}
+}
+
+// zipEOCDOffset returns the offset of the end-of-central-directory record, so
+// a test can adjust the directory metadata it declares without rebuilding the
+// whole archive.
+func zipEOCDOffset(t *testing.T, data []byte) int {
+	t.Helper()
+	for i := len(data) - 22; i >= 0; i-- {
+		if binary.LittleEndian.Uint32(data[i:i+4]) == 0x06054b50 {
+			return i
+		}
+	}
+	t.Fatal("no end-of-central-directory record in the fixture")
+	return 0
+}
+
+// TestListArchiveFilesZipInconsistentDirectory checks the regression this fix
+// is about: the directory size and offset an archive declares are not what
+// archive/zip bounds its record walk with, so a declaration that disagrees with
+// the records must stop the listing rather than let the reader walk on. The
+// upload still succeeds; only the listing is skipped.
+func TestListArchiveFilesZipInconsistentDirectory(t *testing.T) {
+	base := zipBytes(t, []string{"a.txt", "dir/b.txt"})
+	eocd := zipEOCDOffset(t, base)
+	declared := int64(binary.LittleEndian.Uint32(base[eocd+12 : eocd+16]))
+
+	// Each case keeps the records intact and disagrees with their real extent:
+	// shorter by one byte, shorter by a header, and longer by one byte.
+	for _, delta := range []int64{-1, -46, 1} {
+		data := append([]byte(nil), base...)
+		size := declared + delta
+		if size < 0 {
+			continue
+		}
+		binary.LittleEndian.PutUint32(data[eocd+12:eocd+16], uint32(size))
+
+		files, err := ListArchiveFiles("application/zip", int64(len(data)), bytes.NewReader(data))
+		if err != nil {
+			t.Fatalf("delta %d: ListArchiveFiles returned error: %v", delta, err)
+		}
+		if len(files) != 0 {
+			t.Fatalf("delta %d: listed %v, expected no listing when the declared directory disagrees with its records", delta, files)
+		}
+	}
+}
+
+// TestListArchiveFilesZip64Excluded pins that a zip64 archive is not listed:
+// its real directory sizes are not in the end record this check reads, so they
+// cannot be bounded.
+func TestListArchiveFilesZip64Excluded(t *testing.T) {
+	data := zipBytes(t, []string{"a.txt"})
+	eocd := zipEOCDOffset(t, data)
+	// Mark the end record as zip64 by maxing the size and offset fields.
+	binary.LittleEndian.PutUint32(data[eocd+12:eocd+16], 0xffffffff)
+	binary.LittleEndian.PutUint32(data[eocd+16:eocd+20], 0xffffffff)
+
+	files, err := ListArchiveFiles("application/zip", int64(len(data)), bytes.NewReader(data))
+	if err != nil {
+		t.Fatalf("ListArchiveFiles returned error: %v", err)
+	}
+	if len(files) != 0 {
+		t.Fatalf("listed %v from a zip64-marked archive, expected no listing", files)
+	}
+}
+
+// countingReaderAt records how many bytes were read through it.
+type countingReaderAt struct {
+	r io.ReaderAt
+	n int64
+}
+
+func (c *countingReaderAt) ReadAt(p []byte, off int64) (int, error) {
+	n, err := c.r.ReadAt(p, off)
+	c.n += int64(n)
+	return n, err
+}
+
+// TestZipMetadataReaderEnforcesBudget is the reader-level regression: once the
+// metadata budget is spent, further reads fail without touching the file, so a
+// directory declaration cannot make the parser read past the budget.
+func TestZipMetadataReaderEnforcesBudget(t *testing.T) {
+	data := zipBytes(t, []string{"a.txt", "dir/b.txt"})
+	underlying := &countingReaderAt{r: bytes.NewReader(data)}
+	metered := &zipMetadataReader{r: underlying, budget: 8}
+
+	if _, err := zip.NewReader(metered, int64(len(data))); !errors.Is(err, errZipMetadataBudget) {
+		t.Fatalf("zip.NewReader with a spent budget returned %v, expected %v", err, errZipMetadataBudget)
+	}
+	if underlying.n != 0 {
+		t.Fatalf("read %d bytes through a spent budget, expected the file to be untouched", underlying.n)
+	}
+
+	// With the budget the listing computes, the same archive parses and stays
+	// inside it.
+	budget, ok := zipMetadataBudget(bytes.NewReader(data), int64(len(data)))
+	if !ok {
+		t.Fatal("zipMetadataBudget refused a well-formed archive")
+	}
+	if budget <= 0 || budget > maxZipDirectoryBytes+zipMetadataReadOverhead {
+		t.Fatalf("budget %d is outside (0, %d]", budget, maxZipDirectoryBytes+zipMetadataReadOverhead)
+	}
+	metered = &zipMetadataReader{r: underlying, budget: budget}
+	if _, err := zip.NewReader(metered, int64(len(data))); err != nil {
+		t.Fatalf("zip.NewReader failed inside the budget: %v", err)
+	}
+	if metered.budget < 0 {
+		t.Fatalf("metadata parse overran its budget by %d bytes", -metered.budget)
 	}
 }
 

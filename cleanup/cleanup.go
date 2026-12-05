@@ -21,6 +21,27 @@ type cleanupBackend interface {
 	Delete(key string) error
 }
 
+// lockedCleanupBackend is implemented by a backend whose lock can be held
+// across the eligibility check and the delete. Without it a publication could
+// land between "expired" and "delete" and the cleanup pass would remove the
+// replacement. The plain interface is still accepted so tiny fakes remain
+// usable; the real localfs backend always takes this path.
+type lockedCleanupBackend interface {
+	LockKey(key string) (release func(), err error)
+	HeadLocked(key string) (backends.Metadata, error)
+	ModTimeLocked(key string) (time.Time, error)
+	DeleteLocked(key string) error
+}
+
+// cleanupOps is the set of operations for one key. When the backend can lock,
+// every function is the locked variant and the lock is held for the whole
+// decision, including the delete.
+type cleanupOps struct {
+	head    func(string) (backends.Metadata, error)
+	modTime func(string) (time.Time, error)
+	del     func(string) error
+}
+
 // orphanGrace is how long a stored file may sit without metadata before
 // cleanup removes it. A file is stored a moment before its metadata is
 // written, and an upload still arriving lives in a temporary file that has
@@ -49,13 +70,13 @@ func (c cleaner) logfAlways(format string, args ...any) {
 
 // deleteFile removes a file the policy has already decided to delete. A
 // not-exist error means the goal is already met, so it is not reported.
-func (c cleaner) deleteFile(filename string, reason string) {
+func (c cleaner) deleteFile(ops cleanupOps, filename string, reason string) {
 	label := filename
 	if reason != "" {
 		label = filename + " (" + reason + ")"
 	}
 
-	if err := c.backend.Delete(filename); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if err := ops.del(filename); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		c.logfAlways("Failed to delete %s: %v", label, err)
 		return
 	}
@@ -63,7 +84,10 @@ func (c cleaner) deleteFile(filename string, reason string) {
 }
 
 // run walks the listing and deletes only files whose expiry is known and past,
-// or whose metadata is entirely absent (an orphan can never be served).
+// or whose metadata is entirely absent (an orphan can never be served). Each
+// decision, including the delete, is made while holding the same per-key lock
+// a publication takes, so a replacement cannot land between the check and the
+// delete. If the lock cannot be taken the file is skipped.
 func (c cleaner) run() error {
 	files, err := c.backend.List()
 	if err != nil {
@@ -73,36 +97,60 @@ func (c cleaner) run() error {
 
 	now := time.Now()
 	for _, filename := range files {
-		metadata, err := c.backend.Head(filename)
-		if err != nil {
-			if errors.Is(err, backends.NotFoundErr) {
-				// No metadata: either an orphan, which can never be served or
-				// expired, or a file whose metadata is still on its way. Only
-				// one that has sat like this past the grace period goes.
-				if c.settled(filename, now) {
-					c.deleteFile(filename, "no metadata")
-				}
-			} else {
-				// Any other Head failure means the expiry is unknown. Never
-				// delete on a doubt: an I/O error is not an expiry.
-				c.logfAlways("Failed to read metadata for %s, skipping: %v", filename, err)
-			}
-			continue
-		}
-
-		if expiry.IsTsExpired(metadata.Expiry) {
-			c.deleteFile(filename, "")
-		}
+		c.cleanOne(filename, now)
 	}
 
 	return nil
 }
 
+func (c cleaner) cleanOne(filename string, now time.Time) {
+	ops := cleanupOps{
+		head:    c.backend.Head,
+		modTime: c.backend.ModTime,
+		del:     c.backend.Delete,
+	}
+
+	release := func() {}
+	if locked, ok := c.backend.(lockedCleanupBackend); ok {
+		var err error
+		release, err = locked.LockKey(filename)
+		if err != nil {
+			c.logfAlways("Failed to lock %s, skipping: %v", filename, err)
+			return
+		}
+		ops.head = locked.HeadLocked
+		ops.modTime = locked.ModTimeLocked
+		ops.del = locked.DeleteLocked
+	}
+	defer release()
+
+	metadata, err := ops.head(filename)
+	if err != nil {
+		if errors.Is(err, backends.NotFoundErr) {
+			// No metadata: either an orphan, which can never be served or
+			// expired, or a file whose metadata is still on its way. Only one
+			// that has sat like this past the grace period goes.
+			if c.settled(ops, filename, now) {
+				c.deleteFile(ops, filename, "no metadata")
+			}
+		} else {
+			// Any other Head failure means the expiry is unknown. Never delete
+			// on a doubt: an I/O error is not an expiry.
+			c.logfAlways("Failed to read metadata for %s, skipping: %v", filename, err)
+		}
+		return
+	}
+
+	if expiry.IsTsExpired(metadata.Expiry) {
+		c.deleteFile(ops, filename, "")
+	}
+}
+
 // settled reports whether the file named filename has gone without metadata
 // for longer than the grace period. An age that cannot be read is not in
 // doubt: the file is kept.
-func (c cleaner) settled(filename string, now time.Time) bool {
-	modified, err := c.backend.ModTime(filename)
+func (c cleaner) settled(ops cleanupOps, filename string, now time.Time) bool {
+	modified, err := ops.modTime(filename)
 	if err != nil {
 		if !errors.Is(err, backends.NotFoundErr) {
 			c.logfAlways("Failed to read the age of %s, skipping: %v", filename, err)

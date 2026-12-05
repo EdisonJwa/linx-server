@@ -124,21 +124,34 @@ func TestPutEmptyFile(t *testing.T) {
 	}
 }
 
-// assertDirEmpty fails when dir holds any entry.
+// assertDirEmpty fails when dir holds any entry other than the backend's own
+// lock and journal directories.
 func assertDirEmpty(t *testing.T, dir string, when string) {
+	t.Helper()
+
+	names := visibleNames(t, dir, when)
+	if len(names) != 0 {
+		t.Fatalf("files left behind %s: %v", when, names)
+	}
+}
+
+// visibleNames reports a directory's entries, hiding the coordination
+// directories the backend keeps beside the metadata.
+func visibleNames(t *testing.T, dir, when string) []string {
 	t.Helper()
 
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		t.Fatalf("reading %s %s: %v", dir, when, err)
 	}
-	if len(entries) != 0 {
-		names := make([]string, len(entries))
-		for i, entry := range entries {
-			names[i] = entry.Name()
+	names := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		if entry.Name() == lockDirName || entry.Name() == journalDirName {
+			continue
 		}
-		t.Fatalf("files left behind %s: %v", when, names)
+		names = append(names, entry.Name())
 	}
+	return names
 }
 
 // failingReader yields its data once and then fails, modelling a client that
@@ -353,18 +366,12 @@ func (r *waitReader) Read([]byte) (int, error) {
 	return 0, io.EOF
 }
 
-// assertDirHolds fails unless dir holds exactly the named entries.
+// assertDirHolds fails unless dir holds exactly the named entries, ignoring the
+// backend's lock and journal directories.
 func assertDirHolds(t *testing.T, dir string, want ...string) {
 	t.Helper()
 
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		t.Fatalf("reading %s: %v", dir, err)
-	}
-	got := make([]string, len(entries))
-	for i, entry := range entries {
-		got[i] = entry.Name()
-	}
+	got := visibleNames(t, dir, "")
 	sort.Strings(got)
 	sorted := append([]string(nil), want...)
 	sort.Strings(sorted)

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/andreimarcu/linx-server/backends"
+	"github.com/andreimarcu/linx-server/backends/localfs"
 )
 
 // fakeCleanupBackend is an in-memory cleanupBackend used to pin the deletion
@@ -24,6 +25,10 @@ type fakeCleanupBackend struct {
 	// modTimes is when each file was last written; a file left out is older
 	// than any grace period.
 	modTimes map[string]time.Time
+	// lockErr fails LockKey for a key; onLock runs after the fake lock is
+	// taken, to stand in for a publication that won the race just before it.
+	lockErr map[string]error
+	onLock  func(key string)
 }
 
 func (f *fakeCleanupBackend) List() ([]string, error) {
@@ -56,6 +61,30 @@ func (f *fakeCleanupBackend) Delete(key string) error {
 	}
 	f.deleted = append(f.deleted, key)
 	return nil
+}
+
+// The real backend decides under its per-key lock; the fake's lock is where a
+// test can slot in a publication that must be seen by the decision.
+func (f *fakeCleanupBackend) LockKey(key string) (func(), error) {
+	if err, ok := f.lockErr[key]; ok {
+		return nil, err
+	}
+	if f.onLock != nil {
+		f.onLock(key)
+	}
+	return func() {}, nil
+}
+
+func (f *fakeCleanupBackend) HeadLocked(key string) (backends.Metadata, error) {
+	return f.Head(key)
+}
+
+func (f *fakeCleanupBackend) ModTimeLocked(key string) (time.Time, error) {
+	return f.ModTime(key)
+}
+
+func (f *fakeCleanupBackend) DeleteLocked(key string) error {
+	return f.Delete(key)
 }
 
 func (f *fakeCleanupBackend) wasDeleted(key string) bool {
@@ -140,6 +169,105 @@ func TestCleanupDeletesExpired(t *testing.T) {
 	}
 	if !backend.wasDeleted("expired.txt") {
 		t.Fatalf("Cleanup did not delete the expired file, deleted %v", backend.deleted)
+	}
+}
+
+// A publication that wins the race just before cleanup takes the per-key lock
+// must be seen: the expiry decision is made after the lock, not from an earlier
+// listing or an earlier Head.
+func TestCleanupRechecksExpiryUnderLock(t *testing.T) {
+	backend := &fakeCleanupBackend{
+		listed: []string{"replaced.txt"},
+		metadata: map[string]backends.Metadata{
+			// The expired record cleanup would have seen before locking.
+			"replaced.txt": {Expiry: time.Now().Add(-time.Hour)},
+		},
+		headErrors: map[string]error{},
+		deleteErr:  map[string]error{},
+	}
+	backend.onLock = func(key string) {
+		// The replacement stored new policy with a future expiry after the
+		// listing but before cleanup's decision.
+		backend.metadata[key] = backends.Metadata{Expiry: time.Now().Add(time.Hour)}
+	}
+
+	if err := runFake(t, backend); err != nil {
+		t.Fatalf("Cleanup returned unexpected error: %v", err)
+	}
+	if len(backend.deleted) != 0 {
+		t.Fatalf("Cleanup deleted %v instead of rechecking the replaced record", backend.deleted)
+	}
+}
+
+// An orphan whose metadata appeared while cleanup waited for the lock must not
+// be removed as an orphan.
+func TestCleanupRechecksOrphanUnderLock(t *testing.T) {
+	backend := &fakeCleanupBackend{
+		listed:     []string{"late-metadata.txt"},
+		metadata:   map[string]backends.Metadata{},
+		headErrors: map[string]error{},
+		deleteErr:  map[string]error{},
+		modTimes:   map[string]time.Time{"late-metadata.txt": time.Now().Add(-2 * orphanGrace)},
+	}
+	backend.onLock = func(key string) {
+		backend.metadata[key] = backends.Metadata{Expiry: time.Now().Add(time.Hour)}
+	}
+
+	if err := runFake(t, backend); err != nil {
+		t.Fatalf("Cleanup returned unexpected error: %v", err)
+	}
+	if len(backend.deleted) != 0 {
+		t.Fatalf("Cleanup removed %v as an orphan after its metadata was stored", backend.deleted)
+	}
+}
+
+// A lock failure is a doubt, and a doubt never deletes.
+func TestCleanupSkipsWhenLockFails(t *testing.T) {
+	backend := &fakeCleanupBackend{
+		listed: []string{"locked.txt"},
+		metadata: map[string]backends.Metadata{
+			"locked.txt": {Expiry: time.Now().Add(-time.Hour)},
+		},
+		headErrors: map[string]error{},
+		deleteErr:  map[string]error{},
+		lockErr:    map[string]error{"locked.txt": errors.New("lock busy")},
+	}
+
+	if err := runFake(t, backend); err != nil {
+		t.Fatalf("Cleanup returned unexpected error: %v", err)
+	}
+	if len(backend.deleted) != 0 {
+		t.Fatalf("Cleanup deleted %v after failing to take the lock", backend.deleted)
+	}
+}
+
+// With the real backend, a replacement that publishes while cleanup waits for
+// the per-key lock must be seen instead of the expired record cleanup listed.
+func TestCleanupWaitsForLockAndRechecksRealStore(t *testing.T) {
+	filesDir, metaDir, name := newStore(t)
+	writeFile(t, filesDir, name, "old content")
+	writeMetadata(t, metaDir, name, time.Now().Add(-time.Hour).Unix())
+
+	backend := localfs.NewLocalfsBackend(metaDir, filesDir)
+	release, err := backend.LockKey(name)
+	if err != nil {
+		t.Fatalf("LockKey: %v", err)
+	}
+
+	done := make(chan error, 1)
+	go func() { done <- Cleanup(filesDir, metaDir, true) }()
+
+	// The cleanup pass lists the expired record and blocks on the lock. A
+	// replacement stores a future expiry before the lock is released.
+	time.Sleep(50 * time.Millisecond)
+	writeMetadata(t, metaDir, name, time.Now().Add(time.Hour).Unix())
+	release()
+
+	if err := <-done; err != nil {
+		t.Fatalf("Cleanup returned unexpected error: %v", err)
+	}
+	if !exists(filepath.Join(filesDir, name)) {
+		t.Fatal("Cleanup deleted a file replaced while it waited for the lock")
 	}
 }
 

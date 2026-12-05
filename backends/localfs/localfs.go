@@ -1,6 +1,7 @@
 package localfs
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -11,23 +12,34 @@ import (
 	"net/http"
 	"os"
 	"path"
+	"slices"
 	"time"
 
 	"github.com/andreimarcu/linx-server/backends"
-	"github.com/andreimarcu/linx-server/helpers"
 )
 
 // Prefixes of the temporary files an upload and a metadata record are
 // written to first when they replace what is already stored under a name.
 const (
-	uploadTempPrefix = ".linx-upload-"
-	metaTempPrefix   = ".linx-meta-"
+	uploadTempPrefix  = ".linx-upload-"
+	metaTempPrefix    = ".linx-meta-"
+	journalTempPrefix = ".linx-journal-"
 )
 
 type LocalfsBackend struct {
 	metaPath  string
 	filesPath string
 }
+
+// The concrete backend must keep serving the legacy interfaces while also
+// offering staging and version-bound reads. Compile-time checks keep the two
+// contracts from drifting apart.
+var (
+	_ backends.StorageBackend     = LocalfsBackend{}
+	_ backends.MetaStorageBackend = LocalfsBackend{}
+	_ backends.StagingBackend     = LocalfsBackend{}
+	_ backends.VersionedBackend   = LocalfsBackend{}
+)
 
 type MetadataJSON struct {
 	DeleteKey    string   `json:"delete_key"`
@@ -37,11 +49,63 @@ type MetadataJSON struct {
 	Size         int64    `json:"size"`
 	Expiry       int64    `json:"expiry"`
 	ArchiveFiles []string `json:"archive_files,omitempty"`
+	// Version is the generation a publication assigned. Records written by an
+	// older version of the server have none, and are still accepted.
+	Version string `json:"version,omitempty"`
+	ETag    string `json:"etag,omitempty"`
+}
+
+func metadataJSON(m backends.Metadata) MetadataJSON {
+	return MetadataJSON{
+		DeleteKey:    m.DeleteKey,
+		AccessKey:    m.AccessKey,
+		Mimetype:     m.Mimetype,
+		ArchiveFiles: m.ArchiveFiles,
+		Sha256sum:    m.Sha256sum,
+		Expiry:       m.Expiry.Unix(),
+		Size:         m.Size,
+		Version:      m.Version,
+		ETag:         m.ETag,
+	}
+}
+
+func (mj MetadataJSON) metadata() backends.Metadata {
+	return backends.Metadata{
+		DeleteKey:    mj.DeleteKey,
+		AccessKey:    mj.AccessKey,
+		Mimetype:     mj.Mimetype,
+		ArchiveFiles: mj.ArchiveFiles,
+		Sha256sum:    mj.Sha256sum,
+		Expiry:       time.Unix(mj.Expiry, 0),
+		Size:         mj.Size,
+		Version:      mj.Version,
+		ETag:         mj.ETag,
+	}
 }
 
 // Delete removes the stored file and its metadata. One of them already being
-// gone is not an error: the goal is that neither remains.
+// gone is not an error: the goal is that neither remains. It is done under the
+// per-key lock so it cannot interleave with a publication or another delete of
+// the same name.
 func (b LocalfsBackend) Delete(key string) error {
+	release, err := b.LockKey(key)
+	if err != nil {
+		return err
+	}
+	defer release()
+
+	return b.DeleteLocked(key)
+}
+
+// DeleteLocked is Delete for a caller that already holds LockKey. It also
+// removes a pending publication journal: whatever that journal described must
+// not be recovered after the caller has deleted the key.
+func (b LocalfsBackend) DeleteLocked(key string) error {
+	errJournal := os.Remove(b.journalPath(key))
+	if errors.Is(errJournal, fs.ErrNotExist) {
+		errJournal = nil
+	}
+
 	errFile := os.Remove(path.Join(b.filesPath, key))
 	errMeta := os.Remove(path.Join(b.metaPath, key))
 	if errors.Is(errFile, fs.ErrNotExist) {
@@ -50,13 +114,21 @@ func (b LocalfsBackend) Delete(key string) error {
 	if errors.Is(errMeta, fs.ErrNotExist) {
 		errMeta = nil
 	}
-	return errors.Join(errFile, errMeta)
+	return errors.Join(errJournal, errFile, errMeta)
 }
 
 // Exists reports whether a file is stored under key. A file that is simply
-// not there is (false, nil); only a storage fault is an error.
-func (b LocalfsBackend) Exists(key string) (bool, error) {
-	_, err := os.Stat(path.Join(b.filesPath, key))
+// not there is (false, nil); only a storage fault is an error. It takes the
+// per-key lock so a publication in another process cannot be observed half
+// done.
+func (b LocalfsBackend) Exists(key string) (exists bool, err error) {
+	release, err := b.LockKey(key)
+	if err != nil {
+		return false, err
+	}
+	defer release()
+
+	_, err = os.Stat(path.Join(b.filesPath, key))
 	if os.IsNotExist(err) {
 		return false, nil
 	}
@@ -64,7 +136,27 @@ func (b LocalfsBackend) Exists(key string) (bool, error) {
 }
 
 func (b LocalfsBackend) Head(key string) (metadata backends.Metadata, err error) {
-	f, err := os.Open(path.Join(b.metaPath, key))
+	release, err := b.LockKey(key)
+	if err != nil {
+		return metadata, err
+	}
+	defer release()
+
+	return b.HeadLocked(key)
+}
+
+// HeadLocked is Head for a caller that already holds LockKey. A pending
+// publication is recovered first, so the returned record always describes the
+// bytes that a version-bound read would open.
+func (b LocalfsBackend) HeadLocked(key string) (backends.Metadata, error) {
+	if err := b.recoverPendingLocked(key); err != nil {
+		return backends.Metadata{}, err
+	}
+	return readMetadata(path.Join(b.metaPath, key))
+}
+
+func readMetadata(metaPath string) (metadata backends.Metadata, err error) {
+	f, err := os.Open(metaPath)
 	if os.IsNotExist(err) {
 		return metadata, backends.NotFoundErr
 	} else if err != nil {
@@ -86,238 +178,270 @@ func (b LocalfsBackend) Head(key string) (metadata backends.Metadata, err error)
 		return metadata, backends.BadMetadata
 	}
 
-	metadata.DeleteKey = mjson.DeleteKey
-	metadata.AccessKey = mjson.AccessKey
-	metadata.Mimetype = mjson.Mimetype
-	metadata.ArchiveFiles = mjson.ArchiveFiles
-	metadata.Sha256sum = mjson.Sha256sum
-	metadata.Expiry = time.Unix(mjson.Expiry, 0)
-	metadata.Size = mjson.Size
-
-	return
+	return mjson.metadata(), nil
 }
 
-func (b LocalfsBackend) Get(key string) (metadata backends.Metadata, f io.ReadCloser, err error) {
-	metadata, err = b.Head(key)
+func (b LocalfsBackend) Get(key string) (backends.Metadata, io.ReadCloser, error) {
+	metadata, f, _, err := b.openFile(key, nil)
 	if err != nil {
-		return
+		return metadata, nil, err
 	}
-
-	f, err = os.Open(path.Join(b.filesPath, key))
-	if err != nil {
-		return
-	}
-
-	return
+	return metadata, f, nil
 }
 
-// ServeFile streams the stored file. It opens the file once and serves it
-// through http.ServeContent, which handles ranges and If-Modified-Since from
-// the file itself: the caller has already read the metadata, so a download
-// costs one open and one stat and no second metadata read.
-func (b LocalfsBackend) ServeFile(key string, w http.ResponseWriter, r *http.Request) (err error) {
+// OpenFile reads the current record and opens its bytes under one lock. The
+// caller owns the descriptor and can authorize and serve it after the lock is
+// released, with no second metadata read.
+func (b LocalfsBackend) OpenFile(key string) (backends.Metadata, *os.File, time.Time, error) {
+	metadata, f, info, err := b.openFile(key, backends.NotFoundErr)
+	if err != nil {
+		return metadata, nil, time.Time{}, err
+	}
+	return metadata, f, info.ModTime(), nil
+}
+
+func (b LocalfsBackend) openFile(key string, missing error) (metadata backends.Metadata, f *os.File, info os.FileInfo, err error) {
+	release, err := b.LockKey(key)
+	if err != nil {
+		return metadata, nil, nil, err
+	}
+	defer release()
+
+	metadata, err = b.HeadLocked(key)
+	if err != nil {
+		return metadata, nil, nil, err
+	}
+	f, info, err = b.openContentLocked(key, metadata, backends.BadMetadata, missing)
+	return metadata, f, info, err
+}
+
+// openContentLocked opens the stored bytes and checks that they still have the
+// size the record describes. The caller must hold the per-key lock. missing
+// selects the error for an absent file: nil keeps the underlying path error,
+// which is what legacy Get reported when a record outlived its bytes.
+func (b LocalfsBackend) openContentLocked(key string, metadata backends.Metadata, mismatch, missing error) (*os.File, os.FileInfo, error) {
 	f, err := os.Open(path.Join(b.filesPath, key))
-	if errors.Is(err, fs.ErrNotExist) {
-		return backends.NotFoundErr
-	} else if err != nil {
+	if err != nil {
+		if missing != nil && errors.Is(err, fs.ErrNotExist) {
+			err = missing
+		}
+		return nil, nil, err
+	}
+
+	info, err := f.Stat()
+	if err == nil {
+		switch {
+		case info.IsDir():
+			err = backends.NotFoundErr
+		case info.Size() != metadata.Size:
+			err = mismatch
+		}
+	}
+	if err != nil {
+		f.Close()
+		return nil, nil, err
+	}
+	return f, info, nil
+}
+
+// showVersion reports whether the record read under the lock is still the one
+// the caller authorized. Version is the primary generation token, but every
+// field that affects what is served or who may read it is compared too: a
+// metadata-only update (a changed access key, expiry or delete key) must not
+// be mistaken for the record the caller checked. Legacy records without a
+// Version compare the same way, so old stores keep working.
+func showVersion(current, expected backends.Metadata) bool {
+	return current.Version == expected.Version &&
+		current.Sha256sum == expected.Sha256sum &&
+		current.Size == expected.Size &&
+		current.Mimetype == expected.Mimetype &&
+		current.DeleteKey == expected.DeleteKey &&
+		current.AccessKey == expected.AccessKey &&
+		current.ETag == expected.ETag &&
+		current.Expiry.Unix() == expected.Expiry.Unix() &&
+		slices.Equal(current.ArchiveFiles, expected.ArchiveFiles)
+}
+
+// openVersionLocked re-reads the record, compares it with expected and opens
+// the matching bytes while the caller still holds the per-key lock.
+func (b LocalfsBackend) openVersionLocked(key string, expected backends.Metadata) (*os.File, os.FileInfo, error) {
+	current, err := b.HeadLocked(key)
+	if err != nil {
+		return nil, nil, err
+	}
+	if !showVersion(current, expected) {
+		return nil, nil, backends.ErrVersionChanged
+	}
+
+	return b.openContentLocked(key, current, backends.ErrVersionChanged, nil)
+}
+
+// GetVersion opens the bytes the caller authorized. The comparison and the
+// open happen under the per-key lock, so the descriptor cannot name a
+// different generation than the record checked. The lock is released before
+// the caller reads, and the open descriptor keeps those bytes alive even if a
+// replacement unlinks them.
+func (b LocalfsBackend) GetVersion(ctx context.Context, key string, expected backends.Metadata) (io.ReadCloser, error) {
+	if err := contextErr(ctx); err != nil {
+		return nil, err
+	}
+
+	release, err := b.LockKey(key)
+	if err != nil {
+		if ctxErr := contextErr(ctx); ctxErr != nil {
+			return nil, ctxErr
+		}
+		return nil, err
+	}
+	defer release()
+
+	if err := contextErr(ctx); err != nil {
+		return nil, err
+	}
+
+	f, _, err := b.openVersionLocked(key, expected)
+	if err != nil {
+		return nil, err
+	}
+	return f, nil
+}
+
+// ServeVersion streams the exact generation the caller authorized. The file is
+// opened and checked under the lock; the lock is released before
+// http.ServeContent copies the body.
+func (b LocalfsBackend) ServeVersion(key string, expected backends.Metadata, w http.ResponseWriter, r *http.Request) error {
+	release, err := b.LockKey(key)
+	if err != nil {
+		return err
+	}
+
+	f, info, err := b.openVersionLocked(key, expected)
+	release()
+	if err != nil {
 		return err
 	}
 	defer f.Close()
-
-	info, err := f.Stat()
-	if err != nil {
-		return err
-	}
-	// A directory under a file's name is not a file to serve (and must not
-	// become a listing).
-	if info.IsDir() {
-		return backends.NotFoundErr
-	}
 
 	http.ServeContent(w, r, key, info.ModTime(), f)
 	return nil
 }
 
-// writeMetadata stores the metadata beside the file. A record that is
-// already there is replaced whole: the new one is written to a temporary file
-// and renamed over the old, so a reader never decodes a half-written record
-// while it changes. A new record has no reader to catch mid-write (nothing is
-// answerable under a name before its record exists), so it is made under its
-// own name at once: a rename costs as much as writing a small file on some
-// systems, and an upload makes two files.
-func (b LocalfsBackend) writeMetadata(key string, metadata backends.Metadata) error {
-	metaPath := path.Join(b.metaPath, key)
-
-	mjson := MetadataJSON{
-		DeleteKey:    metadata.DeleteKey,
-		AccessKey:    metadata.AccessKey,
-		Mimetype:     metadata.Mimetype,
-		ArchiveFiles: metadata.ArchiveFiles,
-		Sha256sum:    metadata.Sha256sum,
-		Expiry:       metadata.Expiry.Unix(),
-		Size:         metadata.Size,
-	}
-
-	encoded, err := json.Marshal(mjson)
+// ServeFile streams the stored file. This is the legacy entry point: it does
+// not read the record, so a caller that already checked metadata keeps the old
+// behaviour. It recovers a pending publication under the per-key lock, opens
+// the file there, then releases the lock before http.ServeContent copies the
+// body.
+func (b LocalfsBackend) ServeFile(key string, w http.ResponseWriter, r *http.Request) (err error) {
+	release, err := b.LockKey(key)
 	if err != nil {
 		return err
 	}
-	f, err := os.OpenFile(metaPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
-	if errors.Is(err, fs.ErrExist) {
-		f, err = createTemp(b.metaPath, metaTempPrefix, 0600)
+
+	if err := b.recoverPendingLocked(key); err != nil {
+		release()
+		return err
+	}
+	f, err := os.Open(path.Join(b.filesPath, key))
+	if errors.Is(err, fs.ErrNotExist) {
+		release()
+		return backends.NotFoundErr
 	} else if err != nil {
+		release()
 		return err
 	}
-	name := f.Name()
-
-	_, err = f.Write(encoded)
-	if closeErr := f.Close(); err == nil {
-		err = closeErr
+	info, err := f.Stat()
+	if err == nil && info.IsDir() {
+		err = backends.NotFoundErr
 	}
-	if err == nil && name != metaPath {
-		err = os.Rename(name, metaPath)
-	}
+	release()
 	if err != nil {
-		os.Remove(name)
+		f.Close()
+		return err
 	}
-	return err
+	defer f.Close()
+
+	http.ServeContent(w, r, key, info.ModTime(), f)
+	return nil
 }
 
-// Put stores r under key in one pass. The content is counted and hashed as it
-// is written, and the file is not read a second time for its checksum.
-//
-// The bytes always land in a temporary file first. Nothing is answerable under
-// key until that file is complete: a new name gets its metadata and then the
-// rename, and a name that is already stored keeps serving the old bytes until
-// the new metadata is in place and the rename follows it. An upload that fails
-// before that rename leaves the stored file as it was. Publishing the metadata
-// before the bytes means a password-protected replacement is never served, even
-// briefly, under the old record.
-//
-// A password-protected file is mode 0600. A public file stays mode 0666 before
-// the umask, so another account or a reverse proxy can still read the directory.
-func (b LocalfsBackend) Put(key string, r io.Reader, expiry time.Time, deleteKey, accessKey string) (m backends.Metadata, err error) {
-	filePath := path.Join(b.filesPath, key)
+// writeMetadata stores the metadata beside the file. The record is written to
+// a temporary file and renamed over the target, so a reader never decodes a
+// half-written record while it changes. A failure to create that temporary
+// file is reported; it never leaves a nil file to be dereferenced.
+func (b LocalfsBackend) writeMetadata(key string, metadata backends.Metadata) error {
+	return b.writeMetadataLocked(key, metadata)
+}
 
-	f, err := createTemp(b.filesPath, uploadTempPrefix, 0666)
+// writeMetadataLocked is writeMetadata for a caller that already holds the
+// per-key lock.
+func (b LocalfsBackend) writeMetadataLocked(key string, metadata backends.Metadata) error {
+	encoded, err := json.Marshal(metadataJSON(metadata))
 	if err != nil {
-		return m, err
+		return err
+	}
+
+	return writeFileAtomic(b.metaPath, metaTempPrefix, path.Join(b.metaPath, key), 0600, encoded)
+}
+
+// writeFileAtomic writes data to a temporary file in dir, syncs it, and
+// renames it over target. The rename is the only moment the target changes.
+func writeFileAtomic(dir, prefix, target string, mode os.FileMode, data []byte) error {
+	f, err := newTemp(dir, prefix, mode)
+	if err != nil {
+		return err
 	}
 	name := f.Name()
+	renamed := false
 	defer func() {
-		// Close before remove: Windows refuses to remove an open file.
 		f.Close()
-		// A successful publish renamed this path away. Removing what is left
-		// only takes the temporary file of an upload that did not finish.
-		os.Remove(name)
+		if !renamed {
+			os.Remove(name)
+		}
 	}()
 
-	mw := helpers.NewMetadataWriter(f)
-	if _, err = helpers.CopyBuffered(mw, r); err != nil {
-		return m, err
+	if _, err := f.Write(data); err != nil {
+		return err
 	}
-	m = mw.Metadata()
-	if m.Size == 0 {
-		return m, backends.FileEmptyError
+	if err := f.Sync(); err != nil {
+		return err
 	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(name, target); err != nil {
+		return err
+	}
+	renamed = true
 
-	m.Expiry = expiry
-	m.DeleteKey = deleteKey
-	m.AccessKey = accessKey
-	// Only an archive is read back to list what it holds.
-	if _, err = f.Seek(0, io.SeekStart); err != nil {
-		return m, err
-	}
-	m.ArchiveFiles, _ = helpers.ListArchiveFiles(m.Mimetype, m.Size, f)
-
-	if accessKey != "" {
-		if err = f.Chmod(0600); err != nil {
-			return m, err
-		}
-	}
-	// Cleanup may have unlinked a temporary file that sat idle past its grace
-	// period. Writing metadata for it would publish a name whose bytes are gone.
-	if err = stillStored(name, f); err != nil {
-		return m, err
-	}
-	if err = f.Close(); err != nil {
-		return m, err
-	}
-
-	if _, statErr := os.Lstat(filePath); errors.Is(statErr, fs.ErrNotExist) {
-		err = b.publishNew(key, name, filePath, m)
-	} else if statErr != nil {
-		err = statErr
-	} else {
-		err = b.replaceStored(key, name, filePath, m)
-	}
-	return m, err
+	return syncDir(dir)
 }
 
-// publishNew writes the metadata and then moves the finished temporary file
-// onto key. If the rename fails, the metadata is removed again: a record must
-// not outlive an upload that the caller is about to hear failed.
-func (b LocalfsBackend) publishNew(key, tempName, filePath string, m backends.Metadata) error {
-	if err := b.writeMetadata(key, m); err != nil {
-		return err
-	}
-	if err := os.Rename(tempName, filePath); err != nil {
-		os.Remove(path.Join(b.metaPath, key))
-		return err
-	}
-	return nil
-}
-
-// replaceStored publishes new metadata while the old bytes are still the ones
-// served, then renames the new bytes over them. The previous record is put
-// back if that rename fails, so a metadata failure cannot destroy the file
-// that was already stored.
-func (b LocalfsBackend) replaceStored(key, tempName, filePath string, m backends.Metadata) error {
-	metaPath := path.Join(b.metaPath, key)
-	oldMeta, readErr := os.ReadFile(metaPath)
-	if readErr != nil && !errors.Is(readErr, fs.ErrNotExist) {
-		return readErr
-	}
-
-	if err := b.writeMetadata(key, m); err != nil {
-		return err
-	}
-	if err := os.Rename(tempName, filePath); err != nil {
-		if readErr == nil {
-			_ = os.WriteFile(metaPath, oldMeta, 0600)
-		} else {
-			os.Remove(metaPath)
-		}
-		return err
-	}
-	return nil
-}
-
-// stillStored reports whether the file open as f is still the directory entry
-// at name. An unlinked upload keeps a writable descriptor on Linux, so the
-// writes succeed and only this check can tell that the name is gone.
-func stillStored(name string, f *os.File) error {
-	openInfo, err := f.Stat()
+// Put stores r under key in one pass. It is the legacy entry point: the body
+// is staged first and then committed exactly like an upload that used Stage.
+func (b LocalfsBackend) Put(key string, r io.Reader, expiry time.Time, deleteKey, accessKey string) (m backends.Metadata, err error) {
+	staged, err := b.Stage(context.Background(), r, accessKey != "")
 	if err != nil {
-		return err
+		return backends.Metadata{}, err
 	}
-	pathInfo, err := os.Stat(name)
-	if err != nil {
-		return fmt.Errorf("upload disappeared before it was stored: %w", err)
-	}
-	if !os.SameFile(openInfo, pathInfo) {
-		return errors.New("upload disappeared before it was stored")
-	}
-	return nil
+	defer staged.Close()
+
+	return staged.Commit(context.Background(), key, expiry, deleteKey, accessKey)
 }
 
+// PutMetadata replaces the policy record for a key under the per-key lock,
+// recovering a pending publication first so the new record cannot describe
+// bytes other than what the recovery would have committed.
 func (b LocalfsBackend) PutMetadata(key string, m backends.Metadata) (err error) {
-	err = b.writeMetadata(key, m)
+	release, err := b.LockKey(key)
 	if err != nil {
-		return
+		return err
 	}
+	defer release()
 
-	return
+	if err := b.recoverPendingLocked(key); err != nil {
+		return err
+	}
+	return b.writeMetadataLocked(key, m)
 }
 
 func (b LocalfsBackend) Size(key string) (int64, error) {
@@ -333,6 +457,17 @@ func (b LocalfsBackend) Size(key string) (int64, error) {
 // without metadata is how long it has been sitting there. A missing file is
 // reported like a missing metadata record.
 func (b LocalfsBackend) ModTime(key string) (time.Time, error) {
+	release, err := b.LockKey(key)
+	if err != nil {
+		return time.Time{}, err
+	}
+	defer release()
+
+	return b.ModTimeLocked(key)
+}
+
+// ModTimeLocked is ModTime for a caller that already holds LockKey.
+func (b LocalfsBackend) ModTimeLocked(key string) (time.Time, error) {
 	fileInfo, err := os.Stat(path.Join(b.filesPath, key))
 	if os.IsNotExist(err) {
 		return time.Time{}, backends.NotFoundErr
@@ -364,6 +499,10 @@ func NewLocalfsBackend(metaPath string, filesPath string) LocalfsBackend {
 	}
 }
 
+// newTemp is createTemp, as a variable so a test can force the temporary-file
+// failure path deterministically.
+var newTemp = createTemp
+
 // createTemp is os.CreateTemp with an explicit mode, where os.CreateTemp makes
 // a private 0600 file. A public upload uses 0666 before the umask, so a reader
 // on another account or a reverse proxy serving the directory itself can still
@@ -389,4 +528,44 @@ func randomSuffix() (string, error) {
 		return "", err
 	}
 	return hex.EncodeToString(b[:]), nil
+}
+
+func contextErr(ctx context.Context) error {
+	if ctx == nil {
+		return nil
+	}
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	default:
+		return nil
+	}
+}
+
+// newVersion returns a fresh generation token. It is never empty, so a
+// version-bound read can always tell generations apart.
+func newVersion() (string, error) {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(b[:]), nil
+}
+
+// stillStored reports whether the file open as f is still the directory entry
+// at name. An unlinked upload keeps a writable descriptor on Linux, so the
+// writes succeed and only this check can tell that the name is gone.
+func stillStored(name string, f *os.File) error {
+	openInfo, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	pathInfo, err := os.Stat(name)
+	if err != nil {
+		return fmt.Errorf("upload disappeared before it was stored: %w", err)
+	}
+	if !os.SameFile(openInfo, pathInfo) {
+		return errors.New("upload disappeared before it was stored")
+	}
+	return nil
 }

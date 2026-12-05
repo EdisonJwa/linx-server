@@ -1,6 +1,7 @@
 package backends
 
 import (
+	"context"
 	"errors"
 	"io"
 	"net/http"
@@ -23,5 +24,24 @@ type MetaStorageBackend interface {
 	List() ([]string, error)
 }
 
+// StagingBackend prepares an upload before its final name is locked.
+type StagingBackend interface {
+	Stage(ctx context.Context, r io.Reader, protected bool) (StagedUpload, error)
+}
+
+// StagedUpload owns the prepared bytes until Close, even if Commit fails.
+type StagedUpload interface {
+	Commit(ctx context.Context, key string, expiry time.Time, deleteKey, accessKey string) (Metadata, error)
+	Close() error
+}
+
+// VersionedBackend reads the same object that the caller authorized. It returns
+// ErrVersionChanged if the authorized version is no longer available.
+type VersionedBackend interface {
+	GetVersion(ctx context.Context, key string, expected Metadata) (io.ReadCloser, error)
+	ServeVersion(key string, expected Metadata, w http.ResponseWriter, r *http.Request) error
+}
+
 var NotFoundErr = errors.New("File not found.")
 var FileEmptyError = errors.New("Empty file")
+var ErrVersionChanged = errors.New("stored file changed")

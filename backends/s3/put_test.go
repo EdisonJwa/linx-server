@@ -1,7 +1,9 @@
 package s3
 
 import (
+	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -9,6 +11,8 @@ import (
 	"time"
 
 	"github.com/andreimarcu/linx-server/backends"
+	"github.com/aws/aws-sdk-go-v2/feature/s3/manager"
+	"github.com/aws/aws-sdk-go-v2/service/s3"
 )
 
 // spoolFiles counts the spool files Put creates in the system's temporary directory.
@@ -46,6 +50,133 @@ func TestPutRejectsEmptyBody(t *testing.T) {
 	if !errors.Is(err, backends.FileEmptyError) {
 		t.Fatalf("Put of an empty body: got %v, want FileEmptyError", err)
 	}
+}
+
+// TestStageRemovesItsSpool covers the staging path directly: Close must take
+// the spool away after a commit, after a failed upload and without a commit at
+// all. On Windows the removal only works once the handle is closed, so every
+// way out has to close first.
+func TestStageRemovesItsSpool(t *testing.T) {
+	before := spoolFiles(t)
+
+	// A failed upload: the spool is closed by the caller, after Commit failed.
+	failing := S3Backend{
+		bucket: "test-bucket",
+		upload: func(context.Context, *s3.PutObjectInput) (*manager.UploadOutput, error) {
+			return nil, errors.New("connection reset")
+		},
+	}
+	staged, err := failing.Stage(context.Background(), strings.NewReader("abc12"), false)
+	if err != nil {
+		t.Fatalf("Stage returned an error: %v", err)
+	}
+	if _, err := staged.Commit(context.Background(), "file.txt", time.Time{}, "delete", ""); err == nil {
+		t.Fatal("Commit reported success for a failed upload")
+	}
+	if err := staged.Close(); err != nil {
+		t.Fatalf("Close after a failed Commit: %v", err)
+	}
+
+	// A successful upload: Commit has consumed the spool, Close removes it.
+	succeeding := S3Backend{
+		bucket: "test-bucket",
+		upload: func(context.Context, *s3.PutObjectInput) (*manager.UploadOutput, error) {
+			return &manager.UploadOutput{}, nil
+		},
+	}
+	staged, err = succeeding.Stage(context.Background(), strings.NewReader("abc12"), true)
+	if err != nil {
+		t.Fatalf("Stage returned an error: %v", err)
+	}
+	if _, err := staged.Commit(context.Background(), "file.txt", time.Time{}, "delete", ""); err != nil {
+		t.Fatalf("Commit: %v", err)
+	}
+	if err := staged.Close(); err != nil {
+		t.Fatalf("Close after Commit: %v", err)
+	}
+
+	// An abandoned stage: nothing was committed, and Close still cleans up.
+	staged, err = succeeding.Stage(context.Background(), strings.NewReader("abc12"), false)
+	if err != nil {
+		t.Fatalf("Stage returned an error: %v", err)
+	}
+	if err := staged.Close(); err != nil {
+		t.Fatalf("Close without Commit: %v", err)
+	}
+	if err := staged.Close(); err != nil {
+		t.Fatalf("second Close: %v", err)
+	}
+
+	if after := spoolFiles(t); after != before {
+		t.Fatalf("staging left %d spool file(s) behind in %s", after-before, os.TempDir())
+	}
+}
+
+// TestStageRejectsEmptyBody: an empty upload is refused before anything is sent
+// to the bucket, and leaves no spool file behind.
+func TestStageRejectsEmptyBody(t *testing.T) {
+	before := spoolFiles(t)
+
+	staged, err := S3Backend{}.Stage(context.Background(), strings.NewReader(""), false)
+	if !errors.Is(err, backends.FileEmptyError) {
+		t.Fatalf("Stage of an empty body: got %v, want FileEmptyError", err)
+	}
+	if staged != nil {
+		staged.Close()
+		t.Fatal("Stage returned an upload for an empty body")
+	}
+
+	if after := spoolFiles(t); after != before {
+		t.Fatalf("a rejected stage left %d spool file(s) behind", after-before)
+	}
+}
+
+// TestStageReportsReaderError: a failure while the body is read is reported as
+// itself, not as an empty file.
+func TestStageReportsReaderError(t *testing.T) {
+	readErr := errors.New("connection reset")
+
+	staged, err := S3Backend{}.Stage(context.Background(), failingReader{err: readErr}, false)
+	if !errors.Is(err, readErr) {
+		t.Fatalf("Stage with a failing reader: got %v, want the reader's error", err)
+	}
+	if staged != nil {
+		staged.Close()
+		t.Fatal("Stage returned an upload for a failing reader")
+	}
+}
+
+// TestStageStopsOnCancelledRead: a client that went away while its body was
+// spooled must stop the copy instead of finishing it for nobody.
+func TestStageStopsOnCancelledRead(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	reader := &cancellingReader{cancel: cancel}
+
+	staged, err := S3Backend{}.Stage(ctx, reader, false)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("Stage error = %v, want context.Canceled", err)
+	}
+	if staged != nil {
+		staged.Close()
+		t.Fatal("Stage returned an upload for a cancelled request")
+	}
+}
+
+// cancellingReader cancels the request after the first read, like a body whose
+// client disconnected mid-upload.
+type cancellingReader struct {
+	cancel func()
+	read   bool
+}
+
+func (r *cancellingReader) Read(p []byte) (int, error) {
+	if r.read {
+		return 0, io.EOF
+	}
+	r.read = true
+	copy(p, "first chunk")
+	r.cancel()
+	return len("first chunk"), nil
 }
 
 // failingReader fails on the first read.
