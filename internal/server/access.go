@@ -27,6 +27,10 @@ const (
 const accessKeyHeaderName = "Linx-Access-Key"
 const accessKeyParamName = "access_key"
 
+// maxAccessKeyBody bounds the form body a display request may carry. The only
+// field the route reads from it is the access key.
+const maxAccessKeyBody = 64 << 10
+
 var (
 	errInvalidAccessKey = errors.New("invalid access key")
 
@@ -135,6 +139,13 @@ func fileAccessHandler(w http.ResponseWriter, r *http.Request) {
 	} else if err != nil {
 		oopsHandler(w, r, RespAUTO, "Corrupt metadata.")
 		return
+	}
+
+	// The key may arrive in a form body that checkAccessKey parses. Bound
+	// that body first, or an unauthenticated request for a protected file
+	// makes the server read and buffer a body of any size.
+	if metadata.AccessKey != "" && r.Method == http.MethodPost {
+		r.Body = http.MaxBytesReader(w, r.Body, maxAccessKeyBody)
 	}
 
 	if src, err := checkAccessKey(r, &metadata); err != nil {
