@@ -55,6 +55,11 @@ func uploadPostHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// A client that opens the body and stops sending must not hold the
+	// handler, its buffers and a storage write forever. The deadline slides
+	// on every read, so a slow but steady upload is not cut.
+	boundUploadBody(w, r)
+
 	// Bound the request body before any form parsing: without this the
 	// multipart parser drains and spools an arbitrarily large body before
 	// processUpload can compare its size with Config.MaxSize. The margin
@@ -87,6 +92,10 @@ func uploadPostHandler(w http.ResponseWriter, r *http.Request) {
 		case errors.Is(err, http.ErrMissingFile):
 			// Not a file upload; the paste fields are read below.
 		default:
+			if isRequestTimeout(err) {
+				requestTimeoutHandler(w, r, RespAUTO)
+				return
+			}
 			var maxBytesErr *http.MaxBytesError
 			if errors.As(err, &maxBytesErr) {
 				if strings.EqualFold("application/json", r.Header.Get("Accept")) {
@@ -184,6 +193,7 @@ func uploadPutHandler(w http.ResponseWriter, r *http.Request) {
 	uploadHeaderProcess(r, &upReq)
 
 	defer r.Body.Close()
+	boundUploadBody(w, r)
 	upReq.filename = r.PathValue("name")
 	if r.ContentLength >= 0 {
 		upReq.size = r.ContentLength
@@ -196,6 +206,9 @@ func uploadPutHandler(w http.ResponseWriter, r *http.Request) {
 		if err == FileTooLargeError || err == backends.FileEmptyError {
 			badRequestHandler(w, r, RespJSON, err.Error())
 			return
+		} else if isRequestTimeout(err) {
+			requestTimeoutHandler(w, r, RespJSON)
+			return
 		} else if err != nil {
 			oopsHandler(w, r, RespJSON, safeClientMessage("Could not upload file", err))
 			return
@@ -205,6 +218,9 @@ func uploadPutHandler(w http.ResponseWriter, r *http.Request) {
 	} else {
 		if err == FileTooLargeError || err == backends.FileEmptyError {
 			badRequestHandler(w, r, RespPLAIN, err.Error())
+			return
+		} else if isRequestTimeout(err) {
+			requestTimeoutHandler(w, r, RespPLAIN)
 			return
 		} else if err != nil {
 			oopsHandler(w, r, RespPLAIN, safeClientMessage("Could not upload file", err))

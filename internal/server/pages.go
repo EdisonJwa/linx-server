@@ -82,6 +82,44 @@ func methodNotAllowedHandler(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+func requestTimeoutHandler(w http.ResponseWriter, r *http.Request, rt RespType) {
+	const msg = "The upload stopped before the file arrived."
+
+	if rt == RespHTML {
+		page := &web.ErrorPage{
+			Kind:    "error",
+			Status:  http.StatusRequestTimeout,
+			Title:   "408 Request Timeout",
+			Message: msg,
+		}
+		view := &shellView{Title: pageTitle(r, page.Title)}
+		if err := renderPage(w, r, http.StatusRequestTimeout, page, view); err != nil {
+			log.Printf("render request timeout page: %v", err)
+			oopsHandler(w, r, RespHTML, "")
+		}
+		return
+	} else if rt == RespPLAIN {
+		w.WriteHeader(http.StatusRequestTimeout)
+		fmt.Fprintf(w, "%s", msg)
+		return
+	} else if rt == RespJSON {
+		js, _ := json.Marshal(map[string]string{
+			"error": msg,
+		})
+
+		w.Header().Set("Content-Type", "application/json; charset=UTF-8")
+		w.WriteHeader(http.StatusRequestTimeout)
+		w.Write(js)
+		return
+	} else if rt == RespAUTO {
+		if strings.EqualFold("application/json", r.Header.Get("Accept")) {
+			requestTimeoutHandler(w, r, RespJSON)
+		} else {
+			requestTimeoutHandler(w, r, RespHTML)
+		}
+	}
+}
+
 func oopsHandler(w http.ResponseWriter, r *http.Request, rt RespType, msg string) {
 	if msg == "" {
 		msg = "Something went wrong on the server."
