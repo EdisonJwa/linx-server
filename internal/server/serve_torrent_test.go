@@ -1,9 +1,11 @@
 package server
 
 import (
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/andreimarcu/linx-server/backends"
@@ -159,5 +161,69 @@ func TestTorrentClosesReader(t *testing.T) {
 	}
 	if !reader.wasClosed() {
 		t.Fatal("the torrent handler did not close the storage reader")
+	}
+}
+
+// serveTorrentFreshBackend hands out a fresh reader on every Get, so a test can
+// count how often the torrent handler read the stored object.
+type serveTorrentFreshBackend struct {
+	serveFakeBackend
+	newReader func() io.ReadCloser
+}
+
+func (b *serveTorrentFreshBackend) Get(key string) (backends.Metadata, io.ReadCloser, error) {
+	atomic.AddInt32(&b.getHits, 1)
+	return b.meta, b.newReader(), nil
+}
+
+func TestTorrentSkipsCacheWithoutContentHash(t *testing.T) {
+	serveTestConfig(t)
+	mux := setup()
+
+	backend := &serveTorrentFreshBackend{
+		serveFakeBackend{meta: backends.Metadata{Size: 7, Mimetype: "text/plain", Expiry: expiry.NeverExpire}},
+		func() io.ReadCloser { return io.NopCloser(strings.NewReader("content")) },
+	}
+	serveInstallBackend(t, backend)
+
+	name := generateBarename() + ".txt"
+	for i := 0; i < 2; i++ {
+		w := doServeRequest(mux, "/"+name+"/torrent", nil)
+		if w.Code != http.StatusOK {
+			t.Fatalf("GET %d /%s/torrent = %d, want 200", i+1, name, w.Code)
+		}
+		if !strings.Contains(w.Body.String(), "4:info") {
+			t.Fatalf("GET %d /%s/torrent did not return a torrent", i+1, name)
+		}
+	}
+	if got := atomic.LoadInt32(&backend.getHits); got != 2 {
+		t.Fatalf("storage reads = %d, want 2: a record with no content hash must not be cached", got)
+	}
+}
+
+func TestTorrentCacheUsedWithContentHash(t *testing.T) {
+	serveTestConfig(t)
+	mux := setup()
+
+	backend := &serveTorrentFreshBackend{
+		serveFakeBackend{meta: backends.Metadata{
+			Size:      7,
+			Mimetype:  "text/plain",
+			Expiry:    expiry.NeverExpire,
+			Sha256sum: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+		}},
+		func() io.ReadCloser { return io.NopCloser(strings.NewReader("content")) },
+	}
+	serveInstallBackend(t, backend)
+
+	name := generateBarename() + ".txt"
+	for i := 0; i < 2; i++ {
+		w := doServeRequest(mux, "/"+name+"/torrent", nil)
+		if w.Code != http.StatusOK {
+			t.Fatalf("GET %d /%s/torrent = %d, want 200", i+1, name, w.Code)
+		}
+	}
+	if got := atomic.LoadInt32(&backend.getHits); got != 1 {
+		t.Fatalf("storage reads = %d, want 1: a hashed record must be served from the cache", got)
 	}
 }

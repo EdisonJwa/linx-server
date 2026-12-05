@@ -176,8 +176,7 @@ func fileTorrentHandler(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	key := torrentCacheKey{fileName: fileName, sha256sum: metadata.Sha256sum, siteURL: getSiteURL(r)}
-	encoded, err := cachedTorrent(key, func() ([]byte, error) {
+	generate := func() ([]byte, error) {
 		_, f, err := storageBackend.Get(fileName)
 		if err != nil {
 			return nil, err
@@ -192,7 +191,18 @@ func fileTorrentHandler(w http.ResponseWriter, r *http.Request) {
 			return nil, fmt.Errorf("%w: %v", errTorrentGenerate, err)
 		}
 		return data, nil
-	})
+	}
+
+	// The cache key carries the content hash, and an overwrite keeps the file
+	// name. A record without a hash has nothing that proves a cached encoding
+	// still matches the bytes under the name, so it is generated every time.
+	var encoded []byte
+	if metadata.Sha256sum == "" {
+		encoded, err = generate()
+	} else {
+		key := torrentCacheKey{fileName: fileName, sha256sum: metadata.Sha256sum, siteURL: getSiteURL(r)}
+		encoded, err = cachedTorrent(key, generate)
+	}
 	switch {
 	case err == backends.NotFoundErr:
 		notFoundHandler(w, r)
