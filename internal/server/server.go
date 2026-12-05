@@ -162,9 +162,15 @@ func setup() http.Handler {
 	}
 	// MkdirAll does not tighten a directory that already exists. Metadata holds
 	// delete and access keys in plaintext, so an existing directory is narrowed
-	// too. A filesystem that cannot represent the mode (Windows) ignores it.
+	// too. A filesystem that cannot represent the mode (Windows) ignores it, and
+	// a hosted directory the process does not own (a bind mount in a container,
+	// a volume owned by the host's uid) cannot be narrowed from inside: the
+	// server says so and runs, because refusing to start would turn a stricter
+	// mode someone can set from outside into an outage.
 	if err = os.Chmod(Config.MetaDir, 0700); err != nil && runtime.GOOS != "windows" {
-		log.Fatal("Could not restrict metadata directory permissions:", err)
+		log.Printf("Could not restrict metadata directory permissions: %v "+
+			"(metadata holds plaintext delete and access keys; let the server's uid own %s, or set its mode to 0700)",
+			err, Config.MetaDir)
 	}
 
 	if Config.SiteURL != "" {

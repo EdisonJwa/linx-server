@@ -48,23 +48,30 @@ COPY --from=build /go/bin/linx-server /usr/local/bin/linx-server
 ENV SSL_CERT_FILE /etc/ssl/cert.pem
 
 # The server applies 0700 to -metapath only when it creates the directory
-# itself (server.go, os.MkdirAll), and MkdirAll does not tighten a directory
-# that already exists. Pre-creating these at the umask default (0755) would
-# leave meta/ - which holds plaintext delete and access keys - readable by any
-# uid that can traverse /data, so apply the mode explicitly and give both
-# directories to the uid the image runs as (65534, "nobody"). /data itself
-# stays root-owned 0755 so that uid can still traverse into them.
+# itself (os.MkdirAll), and MkdirAll does not tighten a directory that already
+# exists. Pre-creating these at the umask default (0755) would leave meta/ -
+# which holds plaintext delete and access keys - readable by any uid that can
+# traverse /data, so apply the mode explicitly and give both directories to
+# the uid the image runs as (65534, "nobody"). /data itself stays root-owned
+# 0755 so that uid can still traverse into them.
 # The certificate bundle. SSL_CERT_FILE below replaces Go's default search
 # list, so a missing file is not a fallback to the system store: TLS to S3
 # and remote uploads would fail closed.
-RUN apk add --no-cache ca-certificates \
+# The entrypoint fixes the ownership of the two data directories when the
+# container starts as root, which is what a bind mount from the host needs.
+RUN apk add --no-cache ca-certificates su-exec \
  && mkdir -p /data/files /data/meta \
  && chown 65534:65534 /data/files /data/meta \
  && chmod 0700 /data/files /data/meta
 
+COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
+RUN chmod 0755 /usr/local/bin/docker-entrypoint.sh
+
 VOLUME ["/data/files", "/data/meta"]
 
 EXPOSE 8080
-USER nobody
-ENTRYPOINT ["/usr/local/bin/linx-server", "-bind=0.0.0.0:8080", "-filespath=/data/files/", "-metapath=/data/meta/"]
+# No USER line: the entrypoint drops to "nobody" itself after fixing data
+# ownership, and a stack that sets "user: 1000" runs the server directly as
+# that uid (its own directories, its own modes).
+ENTRYPOINT ["/usr/local/bin/docker-entrypoint.sh", "-bind=0.0.0.0:8080", "-filespath=/data/files/", "-metapath=/data/meta/"]
 CMD ["-sitename=linx"]

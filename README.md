@@ -48,6 +48,17 @@ metadata under `/data/meta`. Every argument after the image name is a
 command-line flag; pass `-config /data/linx-server.conf` (with the file
 mounted) to configure it from a file instead.
 
+The server runs as uid 65534 (`nobody`). Started as root, the image's
+entrypoint gives `/data/files` and `/data/meta` to that uid and sets
+`/data/meta` to 0700 before dropping the privilege, so a bind mount
+(`./files:/data/files`) works without preparing the host directories. A
+stack that sets `user:` to another uid runs the server directly as that
+uid instead; make sure that uid owns the two directories. If the mode of
+`/data/meta` cannot be narrowed from inside the container (a volume owned
+by a different uid, a read-only mount), the server logs a warning and
+keeps serving: set the mode to 0700 from the host, because the metadata
+holds the deletion and access keys in plaintext.
+
 ### From source
 
 Building needs Go; the module pins the 1.27 toolchain and downloads it when

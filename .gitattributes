@@ -1,3 +1,7 @@
+# The container entrypoint runs under /bin/sh in the image: CRLF would make it
+# fail with "no such file or directory" on the shebang line.
+docker-entrypoint.sh text eol=lf
+
 # The Vite entry HTML is copied into dist by the build: LF at the source keeps
 # the generated page identical on Windows and on the CI runner.
 ui/index.html text eol=lf
