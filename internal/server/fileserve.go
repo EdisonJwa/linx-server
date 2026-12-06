@@ -241,9 +241,7 @@ func etagListMatches(header, etag string, strong bool) bool {
 // validETag reports whether s is a syntactically valid entity tag as used by
 // If-Match / If-None-Match: either "opaque" or W/"opaque".
 func validETag(s string) bool {
-	if strings.HasPrefix(s, "W/") {
-		s = s[2:]
-	}
+	s = strings.TrimPrefix(s, "W/")
 	return len(s) >= 2 && s[0] == '"' && s[len(s)-1] == '"'
 }
 

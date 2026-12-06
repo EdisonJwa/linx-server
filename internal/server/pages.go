@@ -85,7 +85,8 @@ func methodNotAllowedHandler(w http.ResponseWriter, r *http.Request) {
 func requestTimeoutHandler(w http.ResponseWriter, r *http.Request, rt RespType) {
 	const msg = "The upload stopped before the file arrived."
 
-	if rt == RespHTML {
+	switch rt {
+	case RespHTML:
 		page := &web.ErrorPage{
 			Kind:    "error",
 			Status:  http.StatusRequestTimeout,
@@ -98,11 +99,11 @@ func requestTimeoutHandler(w http.ResponseWriter, r *http.Request, rt RespType) 
 			oopsHandler(w, r, RespHTML, "")
 		}
 		return
-	} else if rt == RespPLAIN {
+	case RespPLAIN:
 		w.WriteHeader(http.StatusRequestTimeout)
 		fmt.Fprintf(w, "%s", msg)
 		return
-	} else if rt == RespJSON {
+	case RespJSON:
 		js, _ := json.Marshal(map[string]string{
 			"error": msg,
 		})
@@ -111,7 +112,7 @@ func requestTimeoutHandler(w http.ResponseWriter, r *http.Request, rt RespType) 
 		w.WriteHeader(http.StatusRequestTimeout)
 		w.Write(js)
 		return
-	} else if rt == RespAUTO {
+	case RespAUTO:
 		if strings.EqualFold("application/json", r.Header.Get("Accept")) {
 			requestTimeoutHandler(w, r, RespJSON)
 		} else {
@@ -125,7 +126,8 @@ func oopsHandler(w http.ResponseWriter, r *http.Request, rt RespType, msg string
 		msg = "Something went wrong on the server."
 	}
 
-	if rt == RespHTML {
+	switch rt {
+	case RespHTML:
 		page := &web.ErrorPage{
 			Kind:    "error",
 			Status:  http.StatusInternalServerError,
@@ -140,11 +142,11 @@ func oopsHandler(w http.ResponseWriter, r *http.Request, rt RespType, msg string
 			fmt.Fprintf(w, "%s", msg)
 		}
 		return
-	} else if rt == RespPLAIN {
+	case RespPLAIN:
 		w.WriteHeader(500)
 		fmt.Fprintf(w, "%s", msg)
 		return
-	} else if rt == RespJSON {
+	case RespJSON:
 		js, _ := json.Marshal(map[string]string{
 			"error": msg,
 		})
@@ -153,7 +155,7 @@ func oopsHandler(w http.ResponseWriter, r *http.Request, rt RespType, msg string
 		w.WriteHeader(500)
 		w.Write(js)
 		return
-	} else if rt == RespAUTO {
+	case RespAUTO:
 		if strings.EqualFold("application/json", r.Header.Get("Accept")) {
 			oopsHandler(w, r, RespJSON, msg)
 		} else {
@@ -163,7 +165,8 @@ func oopsHandler(w http.ResponseWriter, r *http.Request, rt RespType, msg string
 }
 
 func badRequestHandler(w http.ResponseWriter, r *http.Request, rt RespType, msg string) {
-	if rt == RespHTML {
+	switch rt {
+	case RespHTML:
 		page := &web.ErrorPage{
 			Kind:    "error",
 			Status:  http.StatusBadRequest,
@@ -176,11 +179,11 @@ func badRequestHandler(w http.ResponseWriter, r *http.Request, rt RespType, msg 
 			oopsHandler(w, r, RespHTML, "")
 		}
 		return
-	} else if rt == RespPLAIN {
+	case RespPLAIN:
 		w.WriteHeader(http.StatusBadRequest)
 		fmt.Fprintf(w, "%s", msg)
 		return
-	} else if rt == RespJSON {
+	case RespJSON:
 		js, _ := json.Marshal(map[string]string{
 			"error": msg,
 		})
@@ -189,7 +192,7 @@ func badRequestHandler(w http.ResponseWriter, r *http.Request, rt RespType, msg 
 		w.WriteHeader(http.StatusBadRequest)
 		w.Write(js)
 		return
-	} else if rt == RespAUTO {
+	case RespAUTO:
 		if strings.EqualFold("application/json", r.Header.Get("Accept")) {
 			badRequestHandler(w, r, RespJSON, msg)
 		} else {

@@ -3,7 +3,6 @@ package server
 import (
 	"time"
 
-	"github.com/andreimarcu/linx-server/expiry"
 	"github.com/dustin/go-humanize"
 )
 
@@ -20,16 +19,6 @@ var defaultExpiryList = []uint64{
 type ExpirationTime struct {
 	Seconds uint64
 	Human   string
-}
-
-// Determine if the given filename is expired
-func isFileExpired(filename string) (bool, error) {
-	metadata, err := storageBackend.Head(filename)
-	if err != nil {
-		return false, err
-	}
-
-	return expiry.IsTsExpired(metadata.Expiry), nil
 }
 
 // Return a list of expiration times and their humanized versions

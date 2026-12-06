@@ -283,7 +283,7 @@ func BenchmarkPutUpload(b *testing.B) {
 			b.ReportAllocs()
 			b.ResetTimer()
 
-			for i := 0; i < b.N; i++ {
+			for b.Loop() {
 				name := benchName("put") + ".bin"
 				req := httptest.NewRequest(http.MethodPut, "/upload/"+name, bytes.NewReader(body))
 				w := newBenchResponseWriter()
@@ -323,7 +323,7 @@ func BenchmarkProcessUpload(b *testing.B) {
 			b.ReportAllocs()
 			b.ResetTimer()
 
-			for i := 0; i < b.N; i++ {
+			for b.Loop() {
 				upload, err := processUpload(UploadRequest{
 					src:      bytes.NewReader(body),
 					size:     tc.size,
@@ -361,7 +361,7 @@ func BenchmarkPasteUpload(b *testing.B) {
 			b.ReportAllocs()
 			b.ResetTimer()
 
-			for i := 0; i < b.N; i++ {
+			for b.Loop() {
 				req := httptest.NewRequest(http.MethodPost, "/upload", bytes.NewReader(body))
 				req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 				req.Header.Set("Referer", Config.SiteURL)
@@ -410,7 +410,7 @@ func BenchmarkFileServe(b *testing.B) {
 			b.ReportAllocs()
 			b.ResetTimer()
 
-			for i := 0; i < b.N; i++ {
+			for b.Loop() {
 				req := httptest.NewRequest(http.MethodGet, path, nil)
 				w := newBenchResponseWriter()
 				mux.ServeHTTP(w, req)
@@ -444,7 +444,7 @@ func BenchmarkFileServeRange(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		req := httptest.NewRequest(http.MethodGet, path, nil)
 		req.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", rangeStart, rangeEnd))
 		w := newBenchResponseWriter()
@@ -468,7 +468,7 @@ func BenchmarkFileHead(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		if _, err := storageBackend.Head(name); err != nil {
 			b.Fatalf("Head(%s): %v", name, err)
 		}
@@ -488,7 +488,7 @@ func BenchmarkFileDisplay(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		req := httptest.NewRequest(http.MethodGet, path, nil)
 		w := newBenchResponseWriter()
 		mux.ServeHTTP(w, req)
