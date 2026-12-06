@@ -100,8 +100,8 @@ export function PastePage({ site }: { site: Site }) {
             <p>Text with its own link, {bytes(site.maxSize)} at most, removed when its time is up.</p>
           </header>
 
-          {/* The order on every screen: the words, the text, the button, then what names and limits
-              it. From a small laptop up the choices stand in a column beside the text and the button
+          {/* The order is the tab order: the words, the text, what names and limits it, then the
+              button. From a wide screen the choices stand in a column beside the text and the button
               runs under the two (styles/components.css, .paste__form). */}
           <Field label="Text" htmlFor="paste-text" error={fieldError("text")} className="paste__editor-field">
             <Textarea

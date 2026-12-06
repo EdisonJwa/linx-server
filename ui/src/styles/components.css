@@ -151,21 +151,33 @@ body .dialog .dialog__close.btn { position: absolute; top: var(--s-3); right: va
 .toast [data-title] { font-weight: 500; color: var(--ink) !important; }
 .toast [data-description] { color: var(--muted) !important; }
 
-/* the upload window's options: three equal cells side by side while the window is wide enough for
-   the three (the two switches then sit on the same lines), a wide field taking the whole row under
-   them. In a narrower window (a tablet, a phone) the same three options become three rows, each with
-   its label on the left and its control on the right, so the group never breaks into an uneven two
-   and one */
-.upload-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: var(--s-4) var(--s-4); align-items: end; flex: none; }
-.upload-options__wide { grid-column: 1 / -1; }
+/* the upload window's options. The two short choices are a pair on the left: a label above each
+   control, the controls on one line. A stretching grid used to give them the first 150px tracks and
+   leave the rest of the row empty, and a narrow track wrapped the switch's label off the switch.
+   Everything under the pair is a full-width row (the password, a key, a fetch). */
+.upload-options { display: flex; flex-direction: column; gap: var(--s-4); flex: none; }
+.upload-options__choices { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--s-3) var(--s-6); }
+.upload-options__choices > .field:has(select) { flex: 0 1 220px; width: min(100%, 220px); }
+/* the switch stays its own size, centred on the select: the select is a full control high and the
+   switch is not, so a shared bottom line would sink the switch */
+.upload-options__choices > .field:has(.switch) { flex: 0 0 auto; width: auto; justify-items: start; grid-template-rows: auto var(--btn-h); }
+.upload-options__choices > .field:has(.switch) .switch { align-self: center; }
 .upload-options__fetch { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--s-2); align-items: center; }
 .upload-options__fetch .btn { height: var(--btn-h); }
 .window__body { container-type: inline-size; }
 @container (max-width: 520px) {
-  .upload-options { grid-template-columns: minmax(0, 1fr); gap: var(--s-2); }
-  .upload-options > .field { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s-2) var(--s-4); }
-  .upload-options > .field > :is(input, select) { width: min(100%, 240px); }
-  .upload-options > .field > :is(.field__hint, .field__error, .upload-options__fetch) { flex-basis: 100%; }
+  .upload-options { gap: var(--s-3); }
+  /* one row each: the label on the left, the control on the right. The password row is its own grid
+     and stays one, so this does not turn it into a flex line. */
+  .upload-options__choices { flex-direction: column; align-items: stretch; gap: var(--s-3); }
+  .upload-options__choices > .field:is(:has(select), :has(.switch)) {
+    display: flex; flex-flow: row wrap; align-items: center; justify-content: space-between;
+    width: 100%; max-width: none; flex: none; gap: var(--s-2) var(--s-4);
+  }
+  .upload-options__choices > .field > select { width: min(100%, 240px); }
+  .upload-options > .field:not(.field--row-across) { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s-2) var(--s-4); }
+  .upload-options > .field:not(.field--row-across) > :is(input, select) { width: min(100%, 240px); }
+  .upload-options > .field:not(.field--row-across) > :is(.field__hint, .field__error, .upload-options__fetch) { flex-basis: 100%; }
 }
 
 /* the list of uploads; the latest result's card follows it in the flow (above). It is the one part
@@ -219,21 +231,22 @@ body .dialog .dialog__close.btn { position: absolute; top: var(--s-3); right: va
 /* a short screen from a tablet up (a laptop's browser window: about 650px, as little as 600): the
    window is as tall as the first screen leaves it, so everything in it gives up some air. Before the
    first upload the card has nothing to say that the drop zone has not said. Once there is a result
-   the card takes the foot, and the options stand in one row (three cells wide enough for it) so that
-   the target and the options still fit in what is left; the list of uploads scrolls above them */
+   the card takes the foot. The choices stay the one pair they are on a tall screen, so the target
+   and the options still fit in what is left; the list of uploads scrolls above them */
 @media (min-width: 640px) and (max-height: 700px) {
   .window__body { padding: var(--s-4); gap: var(--s-2); }
+  .upload-options { gap: var(--s-2); }
+  /* the spare-height target must not shrink under its own button, and the options must not
+     disappear inside the window: the page scrolls, the button stays inside the frame */
+  .app__wrap > .window { flex: none; }
+  .window__body { overflow: visible; }
+  .dropzone--fill { flex: none; min-height: auto; }
   .upload-float[data-quiet] { display: none; }
   .window .upload-float { padding: var(--s-3) var(--s-4); margin: 0 var(--s-4) var(--s-4); }
   /* a finished upload's card stands on two rows: its two lines on the left, the copy button beside
      them on the right, so it costs the window one height and not three */
   .window .upload-float:not([data-quiet]) { grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--s-4); align-items: center; }
   .window .upload-float:not([data-quiet]) .upload-float__copy { grid-column: 2; grid-row: 1 / span 2; margin-top: 0; }
-  @container (min-width: 470px) {
-    .upload-options { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-    .upload-options > .field { display: grid; gap: var(--s-1); }
-    .upload-options > .field > :is(input, select) { width: 100%; }
-  }
 }
 
 /* ---------------------------------------------------------------- the inner pages */
@@ -384,22 +397,24 @@ body .dialog .dialog__close.btn { position: absolute; top: var(--s-3); right: va
 .api-toc > summary:hover, .copy > summary:hover { color: var(--action); }
 .api-toc > summary:focus-visible, .copy > summary:focus-visible { outline: 2px solid var(--action); outline-offset: -2px; border-radius: var(--r-md); }
 
-/* the paste page, and the copy form of a text file's page (file.tsx): the words, the text, then
-   what names and limits it, and the button. Three layouts, each keeping the button on the first
-   screen:
-   a phone or a tablet   the button follows the text at once, the choices come last;
-   a short laptop screen the choices stand in one row under the text, the button last;
-   a tall screen         the choices stand in a column beside the text, the button under both */
-.paste__form { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-areas: "head" "editor" "submit" "side"; gap: var(--s-5); }
+/* the paste page, and the copy form of a text file's page (file.tsx). The order is the tab order,
+   never a grid that lifts the button over the fields: the words, the text, what names and limits it,
+   then the button.
+   a phone or a tablet   one column, the button last;
+   a short laptop screen the choices in a row under the text, the button last;
+   a wide screen         the choices in a column beside the text, the button under both */
+.paste__form { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-areas: "head" "editor" "side" "submit"; gap: var(--s-5); }
 .paste__head { grid-area: head; }
 /* the kit's head carries its own air below it; in the grid the row gap is that air */
 .paste__form > .paste__head { margin-bottom: 0; }
 .paste__side { grid-area: side; display: grid; gap: var(--s-5); }
 .paste__submit { grid-area: submit; display: grid; gap: var(--s-4); }
 /* the form without a head of its own (the copy form) */
-.paste__form--plain { grid-template-areas: "editor" "submit" "side"; }
-/* the choices: as many to a line as the width has room for */
-.paste__options { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: var(--s-4); align-items: start; }
+.paste__form--plain { grid-template-areas: "editor" "side" "submit"; }
+/* the choices share a line and grow to the same width. A wrapped one grows to the whole line, so the
+   last field never sits in a hole beside an empty cell (a grid of auto-fit tracks did that). */
+.paste__options { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--s-4); }
+.paste__options > .field { flex: 1 1 11rem; min-width: min(100%, 11rem); }
 
 .paste__access { display: grid; gap: var(--s-4); padding-top: var(--s-4); border-top: 1px solid var(--line); }
 /* the access row asks how wide it is: in the paste page's column it needs two lines */
@@ -434,7 +449,8 @@ body .dialog .dialog__close.btn { position: absolute; top: var(--s-3); right: va
 @media (min-width: 1024px) {
   .paste__form { grid-template-columns: minmax(0, 1fr) minmax(280px, 360px); grid-template-areas: "head head" "editor side" "submit submit"; column-gap: var(--s-7); }
   .paste__form--plain { grid-template-areas: "editor side" "submit submit"; }
-  .paste__options { grid-template-columns: minmax(0, 1fr); }
+  /* the side column is one field wide: two of 11rem do not fit beside each other */
+  .paste__options > .field { flex-basis: 100%; }
 }
 /* a short screen from a small laptop up (a laptop's browser window: 650 to about 880): the column
    beside the text would stand taller than the screen leaves and carry the button under the fold */
@@ -442,17 +458,23 @@ body .dialog .dialog__close.btn { position: absolute; top: var(--s-3); right: va
   .paste__form { grid-template-columns: minmax(0, 1fr); grid-template-areas: "head" "editor" "side" "submit"; }
   .paste__form--plain { grid-template-areas: "editor" "side" "submit"; }
   .paste__side { grid-template-columns: minmax(0, 1fr) minmax(240px, 300px); gap: var(--s-4); align-items: start; }
-  .paste__options { grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); }
+  .paste__options > .field { flex-basis: 11rem; }
   .paste__access { padding: 0 0 0 var(--s-4); border-top: 0; border-left: 1px solid var(--line); }
   .paste__form:not(.paste__form--plain) .field .paste__editor { min-height: 0; height: clamp(160px, calc(100svh - 500px), 420px); }
 }
-/* the editor is the page: it takes the height the first screen has to spare, so its button stays in
-   view there, and it grows with the column beside it. (The fuller selector is the one over the
-   kit's .field textarea.) */
+/* the text grows with the column beside it on a wide screen, and stays short enough on a stacked
+   page that the choices and the button still fit. (The fuller selector is the one over the kit's
+   .field textarea.) */
 .paste__editor-field { display: flex; flex-direction: column; }
-.field .paste__editor { flex: 1 1 auto; min-height: clamp(240px, calc(100svh - 430px), 720px); font-family: var(--font-mono); font-size: var(--t-small); line-height: 1.6; }
-/* a phone stacks its choices under the button, so the first screen has less to spare */
-@media (max-width: 639px) { .field .paste__editor { min-height: clamp(120px, calc(100svh - 640px), 260px); } }
+/* stacked, the choices and the button sit under the text, so the text does not take the whole
+   screen and push the button off it */
+.field .paste__editor { flex: 1 1 auto; min-height: clamp(160px, calc(100svh - 620px), 440px); font-family: var(--font-mono); font-size: var(--t-small); line-height: 1.6; }
+/* beside the choices the text can take the height the screen leaves */
+@media (min-width: 1024px) and (min-height: 880px) {
+  .paste__form:not(.paste__form--plain) .field .paste__editor { min-height: clamp(240px, calc(100svh - 430px), 720px); }
+}
+/* a phone: the choices are a column under the text, so the text stays a short one */
+@media (max-width: 639px) { .field .paste__editor { min-height: clamp(120px, calc(100svh - 560px), 220px); } }
 /* the copy form sits under a file of its own: one height, whatever the screen */
 .paste__form--plain .paste__editor { min-height: 240px; }
 /* the kit stacks a button row on a phone (a column, centred): here the button keeps its place at

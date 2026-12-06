@@ -290,16 +290,21 @@ export function UploadWidget({ site }: { site: Site }) {
         </div>
 
         <div className="upload-options">
-          <Field label="Expires" htmlFor="expiry">
-            <select id="expiry" value={expiry} onChange={(event) => setExpiry(Number(event.target.value))}>
-              {site.expiry.map((option) => (
-                <option key={option.seconds} value={option.seconds}>{option.label}</option>
-              ))}
-            </select>
-          </Field>
-          <Field row label="Random filename" htmlFor="randomize">
-            <Switch id="randomize" checked={randomize || site.forceRandom} disabled={site.forceRandom} onCheckedChange={setRandomize} />
-          </Field>
+          {/* Two short choices, one pair: each label sits above its control and the two controls share
+              a line. They are not cells of a stretching grid, which left a void to their right and, when
+              the cell was narrow, put the switch's label on a different line from the switch. */}
+          <div className="upload-options__choices">
+            <Field label="Expires" htmlFor="expiry">
+              <select id="expiry" value={expiry} onChange={(event) => setExpiry(Number(event.target.value))}>
+                {site.expiry.map((option) => (
+                  <option key={option.seconds} value={option.seconds}>{option.label}</option>
+                ))}
+              </select>
+            </Field>
+            <Field label="Random filename" htmlFor="randomize">
+              <Switch id="randomize" checked={randomize || site.forceRandom} disabled={site.forceRandom} onCheckedChange={setRandomize} />
+            </Field>
+          </div>
           {/* One row: the label, the password it opens, the switch. The row is the control height
               and the field is always there (disabled until the switch is on), so turning the
               switch on never moves the switch. */}
